@@ -1,0 +1,182 @@
+namespace trana
+
+pub fn err_name(e: TranaError) -> str {
+    match e {
+        .MissingGrant => "MissingGrant",
+        .InvalidInput => "InvalidInput",
+        .RevokedGrant => "RevokedGrant",
+        .ExpiredGrant => "ExpiredGrant",
+        .InsufficientRight => "InsufficientRight",
+        .EscalationDenied => "EscalationDenied",
+        .ScopeDenied => "ScopeDenied",
+        .NotFound => "NotFound",
+        .AlreadyExists => "AlreadyExists",
+        .NetworkNotTrusted => "NetworkNotTrusted",
+    }
+}
+
+pub fn vec_has_str(xs: Vec<str>, target: str) -> bool {
+    for x in xs {
+        if x == target {
+            return true
+        }
+    }
+    false
+}
+
+pub fn grant_has_right(grant: CapGrant, required: Right) -> bool {
+    for r in grant.rights {
+        if r == required || r == Right.Admin {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_grant_revoked(st: TranaState, grant_id: str) -> bool {
+    for rid in st.revoked_grant_ids {
+        if rid == grant_id {
+            return true
+        }
+    }
+    false
+}
+
+pub fn find_grant_by_id(st: TranaState, grant_id: str) -> Option<CapGrant> {
+    for g in st.grants {
+        if g.grant_id == grant_id {
+            return .Some(g.clone())
+        }
+    }
+    .None
+}
+
+/// Fail-closed default-deny capability gate checked on EVERY Trana operation.
+/// Refuses missing, malformed, revoked, expired, insufficient-right, or out-of-scope grants.
+pub fn authorize(
+    st: TranaState,
+    grant_opt: Option<CapGrant>,
+    required: Right,
+    target_space: str,
+    target_network: str,
+    now_s: u64,
+) fails { TranaError } {
+    let .Some(grant) = grant_opt else {
+        fail .MissingGrant
+    }
+    if grant.grant_id.is_empty() || grant.subject.is_empty() || grant.issuer.is_empty() {
+        fail .InvalidInput
+    }
+    if grant.revoked || is_grant_revoked(st, grant.grant_id.clone()) {
+        fail .RevokedGrant
+    }
+    if grant.expires_at_s == 0 || now_s >= grant.expires_at_s {
+        fail .ExpiredGrant
+    }
+    if !grant_has_right(grant, required) {
+        fail .InsufficientRight
+    }
+    if !target_space.is_empty() && !grant.allowed_spaces.is_empty() && !grant_has_right(grant, Right.Admin) {
+        if !vec_has_str(grant.allowed_spaces, target_space) && !vec_has_str(grant.allowed_spaces, "*") {
+            fail .ScopeDenied
+        }
+    }
+    if !target_network.is_empty() && !grant.allowed_networks.is_empty() && !grant_has_right(grant, Right.Admin) {
+        if !vec_has_str(grant.allowed_networks, target_network) && !vec_has_str(grant.allowed_networks, "*") {
+            fail .ScopeDenied
+        }
+    }
+}
+
+/// Strict mathematical capability attenuation:
+/// - Caller must hold Right.GrantDelegate (or Right.Admin)
+/// - Delegated rights must be a strict subset of caller's rights
+/// - Delegated expiry cannot exceed caller's expiry
+/// - Delegated spaces & networks cannot widen caller's scope
+pub fn delegate_grant(
+    mut st: TranaState,
+    caller_opt: Option<CapGrant>,
+    new_grant_id: str,
+    grantee_subject: str,
+    move delegated_rights: Vec<Right>,
+    move delegated_spaces: Vec<str>,
+    move delegated_networks: Vec<str>,
+    delegated_expires_at_s: u64,
+    now_s: u64,
+) -> CapGrant fails { TranaError } {
+    authorize(st, caller_opt, Right.GrantDelegate, "", "", now_s)?
+    let .Some(caller) = caller_opt else {
+        fail .MissingGrant
+    }
+    if new_grant_id.is_empty() || grantee_subject.is_empty() || delegated_rights.is_empty() {
+        fail .InvalidInput
+    }
+    if delegated_expires_at_s <= now_s || delegated_expires_at_s > caller.expires_at_s {
+        fail .EscalationDenied
+    }
+    for r in delegated_rights {
+        if !grant_has_right(caller, r) {
+            fail .EscalationDenied
+        }
+    }
+    if !caller.allowed_spaces.is_empty() && !grant_has_right(caller, Right.Admin) {
+        if delegated_spaces.is_empty() {
+            fail .EscalationDenied
+        }
+        for sp in delegated_spaces {
+            if !vec_has_str(caller.allowed_spaces, sp) && !vec_has_str(caller.allowed_spaces, "*") {
+                fail .EscalationDenied
+            }
+        }
+    }
+    if !caller.allowed_networks.is_empty() && !grant_has_right(caller, Right.Admin) {
+        if delegated_networks.is_empty() {
+            fail .EscalationDenied
+        }
+        for net in delegated_networks {
+            if !vec_has_str(caller.allowed_networks, net) && !vec_has_str(caller.allowed_networks, "*") {
+                fail .EscalationDenied
+            }
+        }
+    }
+    let issued = CapGrant {
+        grant_id: new_grant_id.clone(),
+        issuer: caller.subject.clone(),
+        subject: grantee_subject.clone(),
+        rights: move delegated_rights,
+        allowed_spaces: move delegated_spaces,
+        allowed_networks: move delegated_networks,
+        expires_at_s: delegated_expires_at_s,
+        revoked: false,
+    }
+    st.grants.push(issued.clone())
+    issued
+}
+
+/// Instant capability revocation — immediately fails closed for all subsequent operations.
+pub fn revoke_grant(
+    mut st: TranaState,
+    caller_opt: Option<CapGrant>,
+    target_grant_id: str,
+    now_s: u64,
+) -> bool fails { TranaError } {
+    authorize(st, caller_opt, Right.GrantRevoke, "", "", now_s)?
+    if target_grant_id.is_empty() {
+        fail .InvalidInput
+    }
+    if !vec_has_str(st.revoked_grant_ids, target_grant_id) {
+        st.revoked_grant_ids.push(target_grant_id.clone())
+    }
+    true
+}
+
+/// Compute cumulative trust score from verified vouches for an account.
+pub fn account_trust_score(st: TranaState, account_id: str) -> u64 {
+    let total: u64 = 10
+    for v in st.vouches {
+        if v.to_account == account_id {
+            total += v.weight
+        }
+    }
+    total
+}

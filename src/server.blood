@@ -1,0 +1,1149 @@
+namespace trana
+
+@derive(std.Json)
+pub struct CreateAccountReq {
+    pub grant_id: str,
+    pub handle: str,
+    pub display_name: str,
+    pub role: AccountRole,
+    pub bio: str,
+    pub interests: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct PostMessageReq {
+    pub grant_id: str,
+    pub room_id: str,
+    pub space: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+}
+
+@derive(std.Json)
+pub struct CreateRoomReq {
+    pub grant_id: str,
+    pub name: str,
+    pub space: str,
+    pub kind: RoomKind,
+    pub topic: str,
+}
+
+@derive(std.Json)
+pub struct PublishMediaReq {
+    pub grant_id: str,
+    pub kind: MediaKind,
+    pub title: str,
+    pub description: str,
+    pub space: str,
+    pub duration_s: u64,
+    pub stream_url: str,
+    pub tags: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct PublishLearnReq {
+    pub grant_id: str,
+    pub topic: str,
+    pub title: str,
+    pub difficulty: Difficulty,
+    pub summary: str,
+    pub core_idea: str,
+    pub project_challenge: str,
+    pub duration_min: u64,
+    pub tags: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct LearnProgressReq {
+    pub grant_id: str,
+    pub card_id: str,
+    pub completed: bool,
+    pub notes: str,
+}
+
+@derive(std.Json)
+pub struct KindlyAskReq {
+    pub grant_id: str,
+    pub topic: str,
+    pub question: str,
+}
+
+@derive(std.Json)
+pub struct CreateDreamReq {
+    pub grant_id: str,
+    pub title: str,
+    pub kind: DreamKind,
+    pub vision: str,
+}
+
+@derive(std.Json)
+pub struct VouchReq {
+    pub grant_id: str,
+    pub to_account: str,
+    pub scope: str,
+    pub weight: u64,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct DelegateReq {
+    pub caller_grant_id: str,
+    pub new_grant_id: str,
+    pub grantee: str,
+    pub rights: Vec<Right>,
+    pub allowed_spaces: Vec<str>,
+    pub allowed_networks: Vec<str>,
+    pub ttl_s: u64,
+}
+
+@derive(std.Json)
+pub struct RevokeReq {
+    pub caller_grant_id: str,
+    pub target_grant_id: str,
+}
+
+@derive(std.Json)
+pub struct RegisterNetworkReq {
+    pub grant_id: str,
+    pub network_id: str,
+    pub name: str,
+    pub ce_uri: str,
+    pub trust_level: str,
+}
+
+@derive(std.Json)
+pub struct ImportBundleReq {
+    pub grant_id: str,
+    pub bundle: FederationBundle,
+}
+
+@derive(std.Json)
+pub struct PublicSwitchReq {
+    pub grant_id: str,
+    pub enabled: bool,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct PowChallengeReq {
+    pub client_addr: str,
+    pub difficulty_bits: u64,
+}
+
+@derive(std.Json)
+pub struct CastBallotApiReq {
+    pub grant_id: str,
+    pub proposal_id: str,
+    pub choice: str,
+    pub rankings: Vec<str>,
+    pub weight: u64,
+    pub reasoning: str,
+}
+
+@derive(std.Json)
+pub struct DelegateVoteApiReq {
+    pub grant_id: str,
+    pub delegatee: str,
+    pub topic: str,
+    pub space: str,
+}
+
+@derive(std.Json)
+pub struct CreateListingApiReq {
+    pub grant_id: str,
+    pub kind: ListingKind,
+    pub title: str,
+    pub description: str,
+    pub thread_id: str,
+    pub asset_cid: str,
+    pub space: str,
+    pub price_cents: u64,
+    pub currency: str,
+    pub external_payout: bool,
+}
+
+@derive(std.Json)
+pub struct ReleaseEscrowApiReq {
+    pub grant_id: str,
+    pub escrow_id: str,
+    pub owner_passkey_signed: bool,
+    pub owner_passkey_id: str,
+}
+
+@derive(std.Json)
+pub struct PutCidApiReq {
+    pub grant_id: str,
+    pub kind: ObjectKind,
+    pub title: str,
+    pub space: str,
+    pub body: str,
+    pub tags: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct RustCellsResp {
+    pub ok: bool,
+    pub cells: Vec<RustCellStatus>,
+    pub live_feed_json: str,
+    pub live_votes_json: str,
+}
+
+@derive(std.Json)
+pub struct RevokeOkResp {
+    pub ok: bool,
+    pub revoked: bool,
+    pub target_grant_id: str,
+}
+
+@derive(std.Json)
+pub struct PublicSwitchResp {
+    pub ok: bool,
+    pub public_enabled: bool,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct FullUniverseResp {
+    pub ok: bool,
+    pub state: TranaState,
+    pub public_gate: PublicGateState,
+    pub governance: GovernanceState,
+    pub marketplace: MarketplaceState,
+    pub cid_store: CidStore,
+    pub gossip: GossipLog,
+}
+
+/// Complete v2.0.0 unified node state combining core Trana + PublicGate + Governance + Marketplace + CID/Gossip.
+@derive(std.Json)
+pub struct TranaNodeState {
+    pub core: TranaState,
+    pub public_gate: PublicGateState,
+    pub governance: GovernanceState,
+    pub marketplace: MarketplaceState,
+    pub cid_store: CidStore,
+    pub gossip: GossipLog,
+}
+
+priv fn empty_gossip_event(now_s: u64) -> GossipEvent {
+    GossipEvent {
+        event_id: "",
+        origin_node: "",
+        origin_network: "",
+        origin_seq: 0,
+        local_seq: 0,
+        kind: GossipEventKind.RichObjectPut,
+        space: "",
+        payload_cid: "",
+        payload_json: "",
+        created_at_s: now_s,
+    }
+}
+
+priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeState {
+    let core = seed_universe(node_id, network_id, now_s)
+    // Add the 6 real interactive 3D cinema films from trana-web/site/videos.json
+    core.media.push(MediaItem {
+        media_id: "cinema-07",
+        cid: "cid:cinema-07-shovel-vs-robots",
+        kind: MediaKind.LongVideo,
+        title: "Can One Man With a Shovel Beat a Million Robots?",
+        description: "Interactive 3D cinema episode 07 (5 chapters, self-hosted Three.js + spatial audio).",
+        creator: "acct:leif",
+        space: "ce-net",
+        network: network_id.clone(),
+        duration_s: 865,
+        stream_url: "ce://trana/cinema/07/Live.html",
+        poster_hint: "gold-workshop",
+        tags: ["cinema", "robotics", "3d", "youtube"],
+        chapters: [
+            Chapter { start_s: 0, title: "1. The Shovel vs. Automation" },
+            Chapter { start_s: 210, title: "2. How Factories Actually Scale" },
+            Chapter { start_s: 520, title: "3. Open Manufacturing on ce-net" },
+        ],
+        likes: 96,
+        views: 1540,
+        is_live: false,
+        chat_room_id: "room:global",
+        created_at_s: now_s,
+    })
+    core.media.push(MediaItem {
+        media_id: "cinema-08",
+        cid: "cid:cinema-08-machine-bigger-than-sun",
+        kind: MediaKind.LongVideo,
+        title: "What If We Built a Machine Bigger Than the Sun?",
+        description: "Interactive 3D cinema episode 08 (6 chapters — megastructures, energy, and physics).",
+        creator: "acct:leif",
+        space: "learn",
+        network: network_id.clone(),
+        duration_s: 973,
+        stream_url: "ce://trana/cinema/08/Live.html",
+        poster_hint: "violet-3d",
+        tags: ["cinema", "physics", "energy", "3d"],
+        chapters: [
+            Chapter { start_s: 0, title: "1. Dyson Swarm Basics" },
+            Chapter { start_s: 340, title: "2. Orbital Mechanics & Materials" },
+            Chapter { start_s: 710, title: "3. Energy Abundance for Humanity" },
+        ],
+        likes: 118,
+        views: 1890,
+        is_live: false,
+        chat_room_id: "room:learn-lab",
+        created_at_s: now_s,
+    })
+    core.media.push(MediaItem {
+        media_id: "cinema-12",
+        cid: "cid:cinema-12-city-on-8-planets",
+        kind: MediaKind.LongVideo,
+        title: "What If We Built the Same City on All 8 Planets?",
+        description: "Interactive 3D cinema episode 12 (9 chapters — planetary engineering, gravity, and habitats).",
+        creator: "acct:leif",
+        space: "learn",
+        network: network_id.clone(),
+        duration_s: 1028,
+        stream_url: "ce://trana/cinema/12/Live.html",
+        poster_hint: "cobalt-mesh",
+        tags: ["cinema", "space", "planets", "3d"],
+        chapters: [
+            Chapter { start_s: 0, title: "1. Mercury to Mars: Gravity & Thermal Loads" },
+            Chapter { start_s: 480, title: "2. Gas Giant Cloud Cities" },
+            Chapter { start_s: 810, title: "3. Designing Habitats From First Principles" },
+        ],
+        likes: 134,
+        views: 2210,
+        is_live: false,
+        chat_room_id: "room:learn-lab",
+        created_at_s: now_s,
+    })
+    core.version = "2.0.0"
+
+    let pgate = init_public_gate(network_id, now_s)
+    let gov = empty_governance_state()
+    let mkt = empty_marketplace_state()
+    let cstore = new_cid_store(node_id, network_id)
+    let glog = new_gossip_log(node_id, network_id)
+
+    let root = make_root_grant(network_id, now_s)
+    let sim = ImpactSimulation {
+        engine: "kindly-alice-sim-v1",
+        summary: "Unifies all Trana networks over Blood + capability-gated ce-net with 100% open-source forkability.",
+        estimated_cost_usd_cents: 0,
+        estimated_risk_score: 5,
+        projected_benefit_score: 98,
+        simulation_cid: "cid:sim-trana-v2",
+    }
+    let _ = create_proposal(
+        core,
+        mut gov,
+        .Some(root.clone()),
+        "Adopt ce://trana Blood v2.0 as Canonical Standard",
+        "Make Blood-powered ce://trana + preserved Rust cells the unified open-source standard for trust, messaging, media, Learn, voting, marketplace, and all-networks federation.",
+        "governance",
+        "global",
+        "room:global",
+        "cid:trana-ce-standard-v1",
+        VotingMode.Quadratic,
+        ["Adopt Now", "Adopt With Amendments", "Hold"],
+        16,
+        0,
+        .Some(move sim),
+        now_s + 2592000,
+        now_s,
+    ) catch {
+        _ => Proposal {
+            proposal_id: "prop-fallback",
+            title: "",
+            description: "",
+            topic: "",
+            space: "",
+            network: "",
+            thread_id: "",
+            doc_cid: "",
+            proposer: "",
+            mode: VotingMode.OnePersonOneVote,
+            options: [],
+            credit_budget: 0,
+            budget_usd_cents: 0,
+            impact_sim: .None,
+            created_at_s: now_s,
+            closes_at_s: now_s,
+            closed: false,
+        }
+    }
+
+    let _ = create_listing(
+        core,
+        mut mkt,
+        .Some(root.clone()),
+        ListingKind.Bounty,
+        "Build Playable 3D Voxel Game Starter Kit for Trana Learn",
+        "Open-source MIT game template with 60 FPS loop + ce:// multiplayer so young builders can fork and play immediately.",
+        "room:dream-builders",
+        "msg-001",
+        "cid:bounty-voxel-starter",
+        "games",
+        25000,
+        "USD",
+        true,
+        500,
+        now_s,
+    ) catch {
+        _ => MarketListing {
+            listing_id: "list-fallback",
+            kind: ListingKind.Bounty,
+            title: "",
+            description: "",
+            seller_account: "",
+            thread_id: "",
+            post_id: "",
+            asset_cid: "",
+            space: "",
+            network: "",
+            price_cents: 0,
+            currency: "USD",
+            external_payout: true,
+            royalty_bps: 0,
+            open: false,
+            created_at_s: now_s,
+        }
+    }
+
+    let obj = put_rich_object(
+        mut cstore,
+        ObjectKind.CeDoc,
+        "Trana Canonical .cell Standard (TRANA-CE-STD-1.0)",
+        "text/markdown",
+        "acct:leif",
+        "ce-net",
+        network_id,
+        "# Trana on Blood 0.0.23\n100% capability-based, open-source MIT, forkable, all networks combine over ce-net.",
+        ["standard", "blood", "ce-net"],
+        [],
+        now_s,
+    ) catch {
+        _ => RichObject {
+            cid: "",
+            kind: ObjectKind.CeDoc,
+            title: "",
+            mime_type: "",
+            author: "",
+            space: "",
+            network: "",
+            body: "",
+            byte_len: 0,
+            tags: [],
+            parent_cids: [],
+            created_at_s: now_s,
+        }
+    }
+    let _ = append_gossip_event(mut glog, GossipEventKind.RichObjectPut, "ce-net", obj.cid, "{\"seed\":true}", now_s) catch {
+        _ => empty_gossip_event(now_s)
+    }
+
+    TranaNodeState {
+        core: move core,
+        public_gate: move pgate,
+        governance: move gov,
+        marketplace: move mkt,
+        cid_store: move cstore,
+        gossip: move glog,
+    }
+}
+
+priv fn save_node_file(path: str, ns: TranaNodeState) needs { std.sys.Fs, std.sys.Stdio } {
+    let encoded = std.json.encode(ns)
+    std.sys.write_text(path, encoded) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: failed saving node state")
+    }
+}
+
+pub fn load_or_seed_node(data_dir: str, node_id: str, network_id: str, now_s: u64) -> TranaNodeState needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.make_dir_all(data_dir) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: make_dir_all warning")
+    }
+    let state_path = std.path.join(data_dir, "trana-node-v2.json")
+    let exists = std.sys.Fs.exists(state_path) catch {
+        std.sys.IoError { .. } => false,
+    }
+    if exists {
+        let raw = std.sys.Fs.read_text(state_path) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("trana-blood: state read error, reseeding")
+                ""
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("trana-blood: state utf8 error, reseeding")
+                ""
+            },
+        }
+        if !raw.is_empty() {
+            let decoded = std.json.decode<TranaNodeState>(raw) catch {
+                std.json.Bad { .. } => seed_full_node(node_id, network_id, now_s),
+            }
+            return decoded
+        }
+    }
+    let seeded = seed_full_node(node_id, network_id, now_s)
+    save_node_file(state_path, seeded)
+    seeded
+}
+
+priv fn now_secs(tick: u64) -> u64 {
+    1798502400 + tick
+}
+
+priv fn run_ce_cell(cell: str, op: str, arg: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("ce")
+    cmd.args.push("cell")
+    cmd.args.push("call")
+    cmd.args.push(cell.clone())
+    cmd.args.push(op.clone())
+    cmd.args.push(arg.clone())
+    cmd.timeout_ns = 3000000000
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return "",
+        std.sys.Nonzero { .. } => return "",
+    }
+    out.stdout.trim()
+}
+
+priv fn bridge_rust_cells() -> RustCellsResp needs { std.sys.Process } {
+    let feed_h = run_ce_cell("trana.feed", "HealthOp", "null")
+    let vote_h = run_ce_cell("trana.vote", "HealthOp", "null")
+    let space_h = run_ce_cell("trana.space", "HealthOp", "null")
+    let thread_h = run_ce_cell("thread.live", "HealthOp", "null")
+    let feed_recent = run_ce_cell("trana.feed", "Recent", "{\"limit\":8}")
+    let vote_list = run_ce_cell("trana.vote", "List", "{}")
+
+    let cells: Vec<RustCellStatus> = [
+        RustCellStatus {
+            cell_name: "trana.feed",
+            host_node: "debian",
+            status: if feed_h.contains("true") { "live" } else { "offline" },
+            summary: "Public & space results feed (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.vote",
+            host_node: "debian + leif-desk",
+            status: if vote_h.contains("true") { "live" } else { "offline" },
+            summary: "Reasons-first capability-gated voting (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.space",
+            host_node: "debian",
+            status: if !space_h.is_empty() { "live" } else { "offline" },
+            summary: "Nested goal spaces over state.store (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "thread.live",
+            host_node: "debian + leif-desk + foreman-ops-1",
+            status: if thread_h.contains("true") { "live" } else { "offline" },
+            summary: "Multi-node live conversation threads (Rust cell preserved)",
+        },
+    ]
+    RustCellsResp {
+        ok: true,
+        cells: move cells,
+        live_feed_json: move feed_recent,
+        live_votes_json: move vote_list,
+    }
+}
+
+priv fn build_http_response(status: str, content_type: str, body: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    let body_bytes = std.bytes.of_str(body)
+    let len = body_bytes.len()
+    b.push_str("HTTP/1.1 ")
+    b.push_str(status)
+    b.push_str("\r\nContent-Type: ")
+    b.push_str(content_type)
+    b.push_str("\r\nContent-Length: ")
+    b.push_u64(len)
+    b.push_str("\r\nCache-Control: no-store\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.0.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+    b.push_bytes(body_bytes.view_of())
+    b
+}
+
+priv fn json_err(code: str, err: str, detail: str) -> std.bytes.Bytes {
+    let payload = std.json.encode(ErrorResp { ok: false, error: err.clone(), detail: detail.clone() })
+    build_http_response(code, "application/json; charset=utf-8", payload)
+}
+
+priv fn json_ok(payload: str) -> std.bytes.Bytes {
+    build_http_response("200 OK", "application/json; charset=utf-8", payload)
+}
+
+priv fn serve_static_file(web_dir: str, rel_path: str, content_type: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let full = std.path.join(web_dir, rel_path)
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Not found"),
+        std.Malformed { .. } => return build_http_response("500 Internal Server Error", "text/plain; charset=utf-8", "UTF-8 error"),
+    }
+    build_http_response("200 OK", content_type, text)
+}
+
+priv fn extract_body(req: str) -> str {
+    let pos = req.find("\r\n\r\n") catch {
+        NotFound { .. } => return "",
+    }
+    let start = pos + 4
+    if start >= req.len() {
+        return ""
+    }
+    req[start..req.len()].clone()
+}
+
+priv fn parse_method_and_path(req: str) -> Vec<str> {
+    let lines = req.lines()
+    if lines.is_empty() {
+        return []
+    }
+    lines[0].split(" ")
+}
+
+priv fn extract_header_val(req: str, lower_key: str, title_key: str) -> str {
+    for line in req.lines() {
+        if line.starts_with(title_key) || line.starts_with(lower_key) {
+            let parts = line.split(":")
+            if parts.len() >= 2 {
+                return parts[1].trim()
+            }
+        }
+    }
+    ""
+}
+
+priv fn parse_content_length(req: str) -> u64 {
+    let raw = extract_header_val(req, "content-length:", "Content-Length:")
+    if raw.is_empty() {
+        return 0
+    }
+    std.num.parse_u64(raw) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+priv fn read_full_http_request(conn: std.os.Fd, mut buf: std.bytes.Bytes) -> str needs { std.sys.Net, std.sys.Stdio } {
+    buf.clear()
+    let tmp = std.bytes.Bytes.with_capacity(16384)
+    let expected_total: u64 = 0
+    let headers_done: bool = false
+    loop (reads: u64 = 0) {
+        if reads >= 32 {
+            break
+        }
+        tmp.clear()
+        let n = std.sys.Net.recv(conn, mut tmp) catch {
+            std.sys.IoError { .. } => 0
+        }
+        if n == 0 {
+            break
+        }
+        buf.push_bytes(tmp.view_of())
+        let current = buf.to_str() catch {
+            std.Malformed { .. } => return ""
+        }
+        if !headers_done {
+            let hdr_pos = current.find("\r\n\r\n") catch {
+                NotFound { .. } => 99999999
+            }
+            if hdr_pos != 99999999 {
+                headers_done = true
+                let cl = parse_content_length(current)
+                expected_total = hdr_pos + 4 + cl
+            }
+        }
+        if headers_done && buf.len() >= expected_total {
+            break
+        }
+        continue(reads + 1)
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("trana-blood: invalid utf8 request")
+            ""
+        }
+    }
+}
+
+priv fn parse_ranker_param(raw_path: str) -> RankerKind {
+    if raw_path.contains("CommunityVoted") {
+        return RankerKind.CommunityVoted
+    }
+    if raw_path.contains("LearnMastery") {
+        return RankerKind.LearnMastery
+    }
+    if raw_path.contains("TopicCurated") {
+        return RankerKind.TopicCurated
+    }
+    if raw_path.contains("KindlyResearch") {
+        return RankerKind.KindlyResearch
+    }
+    RankerKind.Chronological
+}
+
+priv fn handle_http_request(
+    mut ns: TranaNodeState,
+    web_dir: str,
+    state_path: str,
+    raw_req: str,
+    now_s: u64,
+) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parts = parse_method_and_path(raw_req)
+    if parts.len() < 2 {
+        return json_err("400 Bad Request", "BadRequest", "malformed request line")
+    }
+    let method = parts[0].clone()
+    let raw_path = parts[1].clone()
+    let path_parts = raw_path.split("?")
+    let path = path_parts[0].clone()
+    let body = extract_body(raw_req)
+    let hdr_grant_id = extract_header_val(raw_req, "x-trana-grant:", "X-Trana-Grant:")
+
+    // Static web app routes
+    if method == "GET" && (path == "/" || path == "/index.html") {
+        return serve_static_file(web_dir, "index.html", "text/html; charset=utf-8")
+    }
+    if method == "GET" && path == "/app.js" {
+        return serve_static_file(web_dir, "app.js", "application/javascript; charset=utf-8")
+    }
+    if method == "GET" && path == "/styles.css" {
+        return serve_static_file(web_dir, "styles.css", "text/css; charset=utf-8")
+    }
+    if method == "GET" && path == "/vision" {
+        return serve_static_file(web_dir, "vision.md", "text/markdown; charset=utf-8")
+    }
+
+    // API: Health
+    if method == "GET" && path == "/api/health" {
+        let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let h = health_op(ns.core, g, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "health capability denied")
+        }
+        return json_ok(std.json.encode(h))
+    }
+
+    // API: Explicit Default-Deny verification endpoint
+    if method == "GET" && path == "/api/verify-deny" {
+        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let _ = health_op(ns.core, g, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "fail-closed capability gate enforced")
+        }
+        return json_ok("{\"ok\":true,\"authorized\":true}")
+    }
+
+    // API: Core state snapshot (back-compat with v1.0)
+    if method == "GET" && path == "/api/state" {
+        let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        authorize(ns.core, g, Right.LearnRead, "learn", ns.core.network_id, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "capability required to read state")
+        }
+        return json_ok(std.json.encode(ns.core))
+    }
+
+    // API: Full v2.0 Universe snapshot (Core + PublicGate + Governance + Marketplace + CID + Gossip)
+    if method == "GET" && path == "/api/universe" {
+        let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        authorize(ns.core, g, Right.LearnRead, "learn", ns.core.network_id, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "capability required to read universe")
+        }
+        let resp = FullUniverseResp {
+            ok: true,
+            state: ns.core.clone(),
+            public_gate: ns.public_gate.clone(),
+            governance: ns.governance.clone(),
+            marketplace: ns.marketplace.clone(),
+            cid_store: ns.cid_store.clone(),
+            gossip: ns.gossip.clone(),
+        }
+        return json_ok(std.json.encode(resp))
+    }
+
+    // API: Live Rust cells bridge
+    if method == "GET" && path == "/api/rust-cells" {
+        let bridged = bridge_rust_cells()
+        return json_ok(std.json.encode(bridged))
+    }
+
+    // API: Pluggable Open-Source Feed Ranker
+    if method == "GET" && path == "/api/rank" {
+        let mode = parse_ranker_param(raw_path)
+        let cands: Vec<FeedCandidate> = []
+        for m in ns.core.media {
+            cands.push(media_item_to_candidate(m, 50))
+        }
+        let ctx = RankerContext {
+            now_s: now_s,
+            preferred_space: "learn",
+            focus_topics: ["business", "games", "robotics", "blood", "cinema"],
+            learner_level: 1,
+        }
+        let ranked = rank_feed_items(mode, cands, ctx)
+        return json_ok(std.json.encode(ranked))
+    }
+
+    // API: Gossip cursor pull (replaces Cloudflare D1 polling)
+    if method == "GET" && path == "/api/gossip/pull" {
+        let delta = pull_since_cursor(ns.gossip, 0, 50)
+        return json_ok(std.json.encode(delta))
+    }
+
+    // API: Export federation bundle
+    if method == "GET" && path == "/api/federation/bundle" {
+        let gid = if hdr_grant_id.is_empty() { "g-root-cenet" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let bundle = export_federation_bundle(ns.core, g, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "federation capability denied")
+        }
+        return json_ok(std.json.encode(bundle))
+    }
+
+    // API: Verifiable Cryptographic Tally for first or requested proposal
+    if method == "GET" && path == "/api/governance/tally" {
+        let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        if ns.governance.proposals.is_empty() {
+            return json_err("404 Not Found", "ProposalNotFound", "no proposals yet")
+        }
+        let pid = ns.governance.proposals[0].proposal_id.clone()
+        let tally = compute_verifiable_tally(ns.core, ns.governance, g, pid, now_s) catch {
+            e => return json_err("403 Forbidden", gov_err_name(e), "tally computation failed")
+        }
+        return json_ok(std.json.encode(tally))
+    }
+
+    // POST /api/public/switch — trana.public:off / on kill switch
+    if method == "POST" && path == "/api/public/switch" {
+        let req = std.json.decode<PublicSwitchReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid public switch json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let enabled = set_public_switch(mut ns.public_gate, g, req.enabled, req.reason, now_s) catch {
+            e => return json_err("403 Forbidden", public_gate_err_name(e), "public switch denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(PublicSwitchResp { ok: true, public_enabled: enabled, reason: req.reason }))
+    }
+
+    // POST /api/pow/challenge — Issue 2s browser PoW challenge
+    if method == "POST" && path == "/api/pow/challenge" {
+        let req = std.json.decode<PowChallengeReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid pow challenge json")
+        }
+        let ch = issue_pow_challenge(mut ns.public_gate, req.client_addr, req.difficulty_bits, now_s) catch {
+            e => return json_err("403 Forbidden", public_gate_err_name(e), "pow challenge failed")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(ch))
+    }
+
+    // POST /api/governance/ballot — Cast verifiable cryptographic ballot
+    if method == "POST" && path == "/api/governance/ballot" {
+        let req = std.json.decode<CastBallotApiReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid ballot json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let b = cast_ballot(ns.core, mut ns.governance, g, req.proposal_id, req.choice, move req.rankings, req.weight, req.reasoning, now_s) catch {
+            e => return json_err("403 Forbidden", gov_err_name(e), "ballot rejected")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(b))
+    }
+
+    // POST /api/governance/delegate — Liquid democracy delegation (cycle-checked)
+    if method == "POST" && path == "/api/governance/delegate" {
+        let req = std.json.decode<DelegateVoteApiReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid delegation json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let d = delegate_vote(ns.core, mut ns.governance, g, req.delegatee, req.topic, req.space, now_s) catch {
+            e => return json_err("403 Forbidden", gov_err_name(e), "delegation rejected")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(d))
+    }
+
+    // POST /api/marketplace/list — In-thread social marketplace listing
+    if method == "POST" && path == "/api/marketplace/list" {
+        let req = std.json.decode<CreateListingApiReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid listing json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let l = create_listing(ns.core, mut ns.marketplace, g, req.kind, req.title, req.description, req.thread_id, "post-live", req.asset_cid, req.space, req.price_cents, req.currency, req.external_payout, 500, now_s) catch {
+            e => return json_err("403 Forbidden", market_err_name(e), "listing rejected")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(l))
+    }
+
+    // POST /api/marketplace/escrow/release — Tests fail-closed passkey lock on external payouts
+    if method == "POST" && path == "/api/marketplace/escrow/release" {
+        let req = std.json.decode<ReleaseEscrowApiReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid escrow release json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let e = verify_and_release_escrow(ns.core, mut ns.marketplace, g, req.escrow_id, req.owner_passkey_signed, req.owner_passkey_id, now_s) catch {
+            err => return json_err("403 Forbidden", market_err_name(err), "escrow release blocked")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(e))
+    }
+
+    // POST /api/cid — Content-addressed rich object store + gossip append
+    if method == "POST" && path == "/api/cid" {
+        let req = std.json.decode<PutCidApiReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid cid json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let obj = put_rich_object_authorized(ns.core, mut ns.cid_store, g, req.kind, req.title, default_mime_for_kind(req.kind), req.space, req.body, move req.tags, [], now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "cid put denied")
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.RichObjectPut, req.space, obj.cid, "{\"op\":\"cid_put\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(obj))
+    }
+
+    // POST /api/accounts
+    if method == "POST" && path == "/api/accounts" {
+        let req = std.json.decode<CreateAccountReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid account json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else if !hdr_grant_id.is_empty() { hdr_grant_id } else { "g-public-onboarding" }
+        let g = find_grant_by_id(ns.core, gid)
+        let resp = create_account(mut ns.core, g, req.handle, req.display_name, req.role, req.bio, move req.interests, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "account creation denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(resp))
+    }
+
+    // POST /api/rooms
+    if method == "POST" && path == "/api/rooms" {
+        let req = std.json.decode<CreateRoomReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid room json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let r = create_room(mut ns.core, g, req.name, req.space, req.kind, req.topic, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "room creation denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(r))
+    }
+
+    // POST /api/messages
+    if method == "POST" && path == "/api/messages" {
+        let req = std.json.decode<PostMessageReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid message json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let m = post_message(mut ns.core, g, req.room_id, req.space, req.text, req.reply_to, req.media_cid, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "message post denied")
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MessagePosted, m.space, m.msg_id, "{\"op\":\"msg\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(m))
+    }
+
+    // POST /api/media
+    if method == "POST" && path == "/api/media" {
+        let req = std.json.decode<PublishMediaReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid media json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let m = publish_media(mut ns.core, g, req.kind, req.title, req.description, req.space, req.duration_s, req.stream_url, move req.tags, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "media publish denied")
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MediaPublished, m.space, m.cid, "{\"op\":\"media\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(m))
+    }
+
+    // POST /api/learn
+    if method == "POST" && path == "/api/learn" {
+        let req = std.json.decode<PublishLearnReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid learn card json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let c = publish_learn_card(mut ns.core, g, req.topic, req.title, req.difficulty, req.summary, req.core_idea, req.project_challenge, req.duration_min, move req.tags, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "learn card publish denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(c))
+    }
+
+    // POST /api/learn/progress
+    if method == "POST" && path == "/api/learn/progress" {
+        let req = std.json.decode<LearnProgressReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid progress json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let p = record_learn_progress(mut ns.core, g, req.card_id, req.completed, req.notes, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "progress update denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(p))
+    }
+
+    // POST /api/kindly/ask
+    if method == "POST" && path == "/api/kindly/ask" {
+        let req = std.json.decode<KindlyAskReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid kindly ask json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let t = ask_kindly_mentor(mut ns.core, g, req.topic, req.question, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "kindly mentor capability denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(t))
+    }
+
+    // POST /api/dreams
+    if method == "POST" && path == "/api/dreams" {
+        let req = std.json.decode<CreateDreamReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid dream json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let d = create_dream_project(mut ns.core, g, req.title, req.kind, req.vision, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "foreman dream capability denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(d))
+    }
+
+    // POST /api/trust/vouch
+    if method == "POST" && path == "/api/trust/vouch" {
+        let req = std.json.decode<VouchReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid vouch json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let v = vouch_trust(mut ns.core, g, req.to_account, req.scope, req.weight, req.reason, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "trust vouch denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(v))
+    }
+
+    // POST /api/grants/delegate
+    if method == "POST" && path == "/api/grants/delegate" {
+        let req = std.json.decode<DelegateReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid delegate json")
+        }
+        let gid = if !req.caller_grant_id.is_empty() { req.caller_grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let issued = delegate_grant(mut ns.core, g, req.new_grant_id, req.grantee, move req.rights, move req.allowed_spaces, move req.allowed_networks, now_s + req.ttl_s, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "capability delegation denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(issued))
+    }
+
+    // POST /api/grants/revoke
+    if method == "POST" && path == "/api/grants/revoke" {
+        let req = std.json.decode<RevokeReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid revoke json")
+        }
+        let gid = if !req.caller_grant_id.is_empty() { req.caller_grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let ok = revoke_grant(mut ns.core, g, req.target_grant_id.clone(), now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "capability revoke denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(RevokeOkResp { ok: true, revoked: ok, target_grant_id: req.target_grant_id }))
+    }
+
+    // POST /api/networks
+    if method == "POST" && path == "/api/networks" {
+        let req = std.json.decode<RegisterNetworkReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid network json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let n = register_network(mut ns.core, g, req.network_id, req.name, req.ce_uri, req.trust_level, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "network registration denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(n))
+    }
+
+    // POST /api/federation/import
+    if method == "POST" && path == "/api/federation/import" {
+        let req = std.json.decode<ImportBundleReq>(body) catch {
+            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid bundle json")
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let res = import_federation_bundle(mut ns.core, g, req.bundle, now_s) catch {
+            e => return json_err("403 Forbidden", err_name(e), "federation import denied")
+        }
+        save_node_file(state_path, ns)
+        return json_ok(std.json.encode(res))
+    }
+
+    json_err("404 Not Found", "NotFound", "unknown route $path")
+}
+
+/// Pure Blood HTTP/1.1 Server bound strictly to 127.0.0.1:<port> with full Content-Length framing.
+pub fn serve_http(
+    port: u16,
+    web_dir: str,
+    data_dir: str,
+    node_id: str,
+    network_id: str,
+) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let tick: u64 = 1
+    let ns = load_or_seed_node(data_dir, node_id, network_id, now_secs(tick))
+    let state_path = std.path.join(data_dir, "trana-node-v2.json")
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: port }
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 128 }
+    let listener = std.sys.Net.listen(addr, opts) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("trana-blood: failed to bind 127.0.0.1:$port")
+            return 1
+        }
+    }
+    std.sys.Stdio.eprintln("trana-blood v2.0.0 listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir)")
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    loop (req_tick: u64 = 2) {
+        if req_tick == 0 {
+            break
+        }
+        let conn = std.sys.Net.accept(listener) catch {
+            std.sys.IoError { .. } => continue(req_tick + 1)
+        }
+        let raw = read_full_http_request(conn, mut buf)
+        if !raw.is_empty() {
+            let resp = handle_http_request(mut ns, web_dir, state_path, raw, now_secs(req_tick))
+            std.sys.Net.send(conn, resp.view_of()) catch {
+                std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: socket send error")
+            }
+        }
+        std.sys.Net.close_quiet(move conn)
+        continue(req_tick + 1)
+    }
+    std.sys.Net.close_quiet(move listener)
+    0
+}

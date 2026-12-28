@@ -1,0 +1,335 @@
+namespace trana
+
+/// Capability rights enforced fail-closed (default deny) on every Trana operation.
+@derive(Copy, Eq, std.Json)
+pub enum Right {
+    Health,
+    AccountCreate,
+    TrustVouch,
+    GrantDelegate,
+    GrantRevoke,
+    ChatRead,
+    ChatPost,
+    RoomCreate,
+    MediaRead,
+    MediaPublish,
+    StreamBroadcast,
+    LearnRead,
+    LearnPublish,
+    KindlyAsk,
+    ForemanBuild,
+    FederateSync,
+    Admin,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum AccountRole {
+    Learner,
+    Creator,
+    Builder,
+    Mentor,
+    NodeOperator,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum RoomKind {
+    DirectMessage,
+    GroupChat,
+    PublicSpace,
+    ProjectThread,
+    StreamChat,
+    LearnStudyGroup,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum MediaKind {
+    LongVideo,
+    ShortClip,
+    LiveStream,
+    KnowledgeCard,
+    GameDemo,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Difficulty {
+    Starter,
+    Intermediate,
+    DeepDive,
+    Builder,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum DreamKind {
+    Business,
+    Game,
+    App,
+    Hardware,
+    Science,
+    Creative,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TranaError {
+    MissingGrant,
+    InvalidInput,
+    RevokedGrant,
+    ExpiredGrant,
+    InsufficientRight,
+    EscalationDenied,
+    ScopeDenied,
+    NotFound,
+    AlreadyExists,
+    NetworkNotTrusted,
+}
+
+/// Cryptographic capability grant — default-deny, scoped by spaces & networks, revocable.
+@derive(std.Json)
+pub struct CapGrant {
+    pub grant_id: str,
+    pub issuer: str,
+    pub subject: str,
+    pub rights: Vec<Right>,
+    pub allowed_spaces: Vec<str>,
+    pub allowed_networks: Vec<str>,
+    pub expires_at_s: u64,
+    pub revoked: bool,
+}
+
+/// Trust vouch between sovereign identities — forms the foundation of trust on ce-net.
+@derive(std.Json)
+pub struct TrustVouch {
+    pub vouch_id: str,
+    pub from_account: str,
+    pub to_account: str,
+    pub scope: str,
+    pub weight: u64,
+    pub reason: str,
+    pub created_at_s: u64,
+}
+
+/// Sovereign account created easily in seconds (for Leif's little brother & everyone).
+@derive(std.Json)
+pub struct Account {
+    pub account_id: str,
+    pub handle: str,
+    pub display_name: str,
+    pub role: AccountRole,
+    pub pubkey_hint: str,
+    pub home_network: str,
+    pub bio: str,
+    pub interests: Vec<str>,
+    pub starter_grant_id: str,
+    pub trust_score: u64,
+    pub created_at_s: u64,
+}
+
+/// Communication room: DMs, group chat, public spaces, project threads, stream chat.
+@derive(std.Json)
+pub struct Room {
+    pub room_id: str,
+    pub name: str,
+    pub space: str,
+    pub kind: RoomKind,
+    pub network: str,
+    pub topic: str,
+    pub created_by: str,
+    pub members: Vec<str>,
+    pub created_at_s: u64,
+}
+
+/// Capability-gated message (communications, threads, comments, stream chat).
+@derive(std.Json)
+pub struct Message {
+    pub msg_id: str,
+    pub room_id: str,
+    pub space: str,
+    pub network: str,
+    pub author: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+    pub created_at_s: u64,
+}
+
+/// Chapter marker inside YouTube-style long videos or deep-dive lessons.
+@derive(std.Json)
+pub struct Chapter {
+    pub start_s: u64,
+    pub title: str,
+}
+
+/// Unified media item: YouTube long video, TikTok short clip, Live stream, 3D/game demo, or knowledge card.
+@derive(std.Json)
+pub struct MediaItem {
+    pub media_id: str,
+    pub cid: str,
+    pub kind: MediaKind,
+    pub title: str,
+    pub description: str,
+    pub creator: str,
+    pub space: str,
+    pub network: str,
+    pub duration_s: u64,
+    pub stream_url: str,
+    pub poster_hint: str,
+    pub tags: Vec<str>,
+    pub chapters: Vec<Chapter>,
+    pub likes: u64,
+    pub views: u64,
+    pub is_live: bool,
+    pub chat_room_id: str,
+    pub created_at_s: u64,
+}
+
+/// Structured learning card in Trana Learn — breaks down complex topics cleanly.
+@derive(std.Json)
+pub struct LearnCard {
+    pub card_id: str,
+    pub topic: str,
+    pub title: str,
+    pub difficulty: Difficulty,
+    pub summary: str,
+    pub core_idea: str,
+    pub interactive_prompt: str,
+    pub project_challenge: str,
+    pub linked_media_id: str,
+    pub creator: str,
+    pub network: str,
+    pub duration_min: u64,
+    pub tags: Vec<str>,
+    pub created_at_s: u64,
+}
+
+/// Per-learner progress tracking across Trana Learn paths.
+@derive(std.Json)
+pub struct LearnProgress {
+    pub account_id: str,
+    pub card_id: str,
+    pub completed: bool,
+    pub notes: str,
+    pub updated_at_s: u64,
+}
+
+/// Kindly & AI mentor conversation turn inside Trana Learn.
+@derive(std.Json)
+pub struct MentorTurn {
+    pub turn_id: str,
+    pub account_id: str,
+    pub topic: str,
+    pub question: str,
+    pub kindly_reply: str,
+    pub next_steps: Vec<str>,
+    pub suggested_foreman_goal: str,
+    pub created_at_s: u64,
+}
+
+/// Dream-to-Reality project (business, game, app, hardware) dispatched into ce-net & Foreman.
+@derive(std.Json)
+pub struct DreamProject {
+    pub dream_id: str,
+    pub owner_account: str,
+    pub title: str,
+    pub kind: DreamKind,
+    pub vision: str,
+    pub milestones: Vec<str>,
+    pub foreman_status: str,
+    pub foreman_goal_id: str,
+    pub network: str,
+    pub created_at_s: u64,
+}
+
+/// Federated peer network combining over ce-net (family, school, company, forks, public mesh).
+@derive(std.Json)
+pub struct PeerNetwork {
+    pub network_id: str,
+    pub name: str,
+    pub ce_uri: str,
+    pub operator: str,
+    pub trust_level: str,
+    pub trusted: bool,
+    pub synced_items: u64,
+    pub last_sync_s: u64,
+}
+
+/// Signed federation envelope exchanged between any two Trana networks over ce-net.
+@derive(std.Json)
+pub struct FederationBundle {
+    pub source_network: str,
+    pub exported_at_s: u64,
+    pub media: Vec<MediaItem>,
+    pub learn_cards: Vec<LearnCard>,
+    pub messages: Vec<Message>,
+    pub vouches: Vec<TrustVouch>,
+}
+
+/// Snapshot of live Rust cells bridged alongside Blood core.
+@derive(std.Json)
+pub struct RustCellStatus {
+    pub cell_name: str,
+    pub host_node: str,
+    pub status: str,
+    pub summary: str,
+}
+
+/// Complete persistent state of a Trana Blood node.
+@derive(std.Json)
+pub struct TranaState {
+    pub node_id: str,
+    pub network_id: str,
+    pub version: str,
+    pub grants: Vec<CapGrant>,
+    pub revoked_grant_ids: Vec<str>,
+    pub vouches: Vec<TrustVouch>,
+    pub accounts: Vec<Account>,
+    pub rooms: Vec<Room>,
+    pub messages: Vec<Message>,
+    pub media: Vec<MediaItem>,
+    pub learn_cards: Vec<LearnCard>,
+    pub learn_progress: Vec<LearnProgress>,
+    pub mentor_turns: Vec<MentorTurn>,
+    pub dreams: Vec<DreamProject>,
+    pub networks: Vec<PeerNetwork>,
+}
+
+@derive(std.Json)
+pub struct HealthResp {
+    pub ok: bool,
+    pub version: str,
+    pub engine: str,
+    pub node_id: str,
+    pub network_id: str,
+    pub accounts: u64,
+    pub rooms: u64,
+    pub messages: u64,
+    pub media: u64,
+    pub live_streams: u64,
+    pub learn_cards: u64,
+    pub dreams: u64,
+    pub networks: u64,
+    pub grants: u64,
+    pub vouches: u64,
+}
+
+@derive(std.Json)
+pub struct AccountCreatedResp {
+    pub ok: bool,
+    pub account: Account,
+    pub starter_grant: CapGrant,
+}
+
+@derive(std.Json)
+pub struct FederationImportResp {
+    pub ok: bool,
+    pub source_network: str,
+    pub imported_media: u64,
+    pub imported_learn: u64,
+    pub imported_messages: u64,
+    pub imported_vouches: u64,
+}
+
+@derive(std.Json)
+pub struct ErrorResp {
+    pub ok: bool,
+    pub error: str,
+    pub detail: str,
+}

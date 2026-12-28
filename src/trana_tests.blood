@@ -1,0 +1,223 @@
+namespace trana
+
+test "default_deny_missing_expired_revoked_and_wrong_scope" {
+    let now: u64 = 1798502400
+    let st = seed_universe("test-node", "ce-net-main", now)
+
+    // 1. Missing grant must fail closed
+    let missing_err = try health_op(st, .None, now + 1)
+    assert(missing_err.is_err())
+
+    // 2. Expired grant must fail closed
+    let expired = CapGrant {
+        grant_id: "g-exp",
+        issuer: "ce-net:root",
+        subject: "acct:stranger",
+        rights: [Right.Health],
+        allowed_spaces: ["global"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now,
+        revoked: false,
+    }
+    let exp_res = try health_op(st, .Some(move expired), now + 5)
+    assert(exp_res.is_err())
+
+    // 3. Insufficient right must fail closed (Health cannot post chat)
+    let read_only = CapGrant {
+        grant_id: "g-ro",
+        issuer: "ce-net:root",
+        subject: "acct:reader",
+        rights: [Right.Health, Right.ChatRead],
+        allowed_spaces: ["global"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 3600,
+        revoked: false,
+    }
+    let post_denied = try post_message(mut st, .Some(move read_only), "room:global", "global", "hi", "", "", now + 5)
+    assert(post_denied.is_err())
+
+    // 4. Wrong space scope must fail closed
+    let scoped = CapGrant {
+        grant_id: "g-scoped",
+        issuer: "ce-net:root",
+        subject: "acct:learner",
+        rights: [Right.ChatPost],
+        allowed_spaces: ["learn"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 3600,
+        revoked: false,
+    }
+    let wrong_space = try post_message(mut st, .Some(move scoped), "room:global", "secret-org", "hi", "", "", now + 5)
+    assert(wrong_space.is_err())
+}
+
+test "capability_attenuation_prevents_escalation_and_revocation_blocks" {
+    let now: u64 = 1798502400
+    let st = seed_universe("test-node", "ce-net-main", now)
+    let parent = CapGrant {
+        grant_id: "g-parent",
+        issuer: "ce-net:root",
+        subject: "acct:mentor",
+        rights: [Right.GrantDelegate, Right.GrantRevoke, Right.LearnRead, Right.ChatPost],
+        allowed_spaces: ["learn", "global"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 1000,
+        revoked: false,
+    }
+
+    // Escalation attempt (asking for Right.Admin) MUST fail
+    let esc_right = try delegate_grant(
+        mut st,
+        .Some(parent.clone()),
+        "g-bad-1",
+        "acct:kid",
+        [Right.Admin],
+        ["learn"],
+        ["ce-net-main"],
+        now + 500,
+        now + 10,
+    )
+    assert(esc_right.is_err())
+
+    // Expiry widening attempt MUST fail
+    let esc_exp = try delegate_grant(
+        mut st,
+        .Some(parent.clone()),
+        "g-bad-2",
+        "acct:kid",
+        [Right.LearnRead],
+        ["learn"],
+        ["ce-net-main"],
+        now + 2000,
+        now + 10,
+    )
+    assert(esc_exp.is_err())
+
+    // Valid narrowed delegation succeeds
+    let child = delegate_grant(
+        mut st,
+        .Some(parent.clone()),
+        "g-child-ok",
+        "acct:kid",
+        [Right.ChatPost],
+        ["learn"],
+        ["ce-net-main"],
+        now + 500,
+        now + 10,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let ok_msg = try post_message(mut st, .Some(child.clone()), "room:learn-lab", "learn", "I learned loops!", "", "", now + 20)
+    assert(ok_msg.is_ok())
+
+    // Revoke child grant -> next call immediately fails closed
+    let rev = try revoke_grant(mut st, .Some(parent), "g-child-ok", now + 25)
+    assert(rev.is_ok())
+    let after_rev = try post_message(mut st, .Some(child), "room:learn-lab", "learn", "after revoke", "", "", now + 30)
+    assert(after_rev.is_err())
+}
+
+test "little_brother_onboarding_learn_kindly_dream_and_media_flow" {
+    let now: u64 = 1798502400
+    let st = seed_universe("test-node", "ce-net-main", now)
+    let onboarding = make_onboarding_grant("ce-net-main", now)
+
+    // 1. Easy 1-click account creation
+    let created = create_account(
+        mut st,
+        .Some(onboarding),
+        "littlebro",
+        "Leif's Little Brother",
+        AccountRole.Learner,
+        "Learning games, coding, and how to start my first business!",
+        ["games", "business", "robotics"],
+        now + 5,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(created.ok)
+    let g = created.starter_grant
+
+    // 2. Ask Kindly AI mentor about starting a business
+    let turn = ask_kindly_mentor(mut st, .Some(g.clone()), "Start a Business", "How do I start my first game studio business?", now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(turn.kindly_reply.contains("founders"))
+
+    // 3. Turn dream into Foreman project
+    let dream = create_dream_project(mut st, .Some(g.clone()), "Voxel Racers Studio", DreamKind.Game, "A multiplayer 3D voxel racing game with custom tracks", now + 15) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(dream.foreman_status == "ready-for-foreman")
+    assert(dream.milestones.len() >= 3)
+
+    // 4. Publish a TikTok short & a Live Stream & complete a Learn card
+    let short = try publish_media(mut st, .Some(g.clone()), MediaKind.ShortClip, "My First 3D Car!", "Built in 10 minutes", "games", 30, "", ["games", "shorts"], now + 20)
+    assert(short.is_ok())
+    let live = try publish_media(mut st, .Some(g.clone()), MediaKind.LiveStream, "Live Game Dev!", "Coding live", "games", 0, "", ["live"], now + 25)
+    assert(live.is_ok())
+    let prog = try record_learn_progress(mut st, .Some(g), "learn-biz-01", true, "Loved the 48-hour prototype rule", now + 30)
+    assert(prog.is_ok())
+}
+
+test "all_networks_combine_over_cenet_federation" {
+    let now: u64 = 1798502400
+    let net_a = seed_universe("node-a", "ce-net-main", now)
+    let net_b = empty_state("node-b", "school-fork-1")
+    let root_a = make_root_grant("ce-net-main", now)
+    let root_b = make_root_grant("school-fork-1", now)
+
+    let _ = publish_learn_card(
+        mut net_b,
+        .Some(root_b.clone()),
+        "Physics",
+        "Rocket Thrust Equation",
+        Difficulty.Intermediate,
+        "F = m_dot * v_e",
+        "Rockets push mass backward to accelerate forward.",
+        "Simulate a 2-stage rocket launch.",
+        10,
+        ["physics", "rockets"],
+        now + 10,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    let bundle = export_federation_bundle(net_b, .Some(root_b), now + 20) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let merged = import_federation_bundle(mut net_a, .Some(root_a.clone()), bundle.clone(), now + 30) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(merged.imported_learn == 1)
+
+    // Re-importing same bundle is idempotent (0 duplicates)
+    let merged2 = import_federation_bundle(mut net_a, .Some(root_a), bundle, now + 40) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(merged2.imported_learn == 0)
+}

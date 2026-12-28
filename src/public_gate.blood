@@ -1,0 +1,1085 @@
+namespace trana
+
+/// Fail-closed error codes for the Trana Public Gate (Plan Area 1).
+@derive(Copy, Eq, std.Json)
+pub enum PublicGateError {
+    PublicClosed,
+    MissingGrant,
+    InvalidInput,
+    Unauthorized,
+    PowInvalid,
+    PowExpired,
+    PowChallengeNotFound,
+    PowReplay,
+    IdentityFrozen,
+    IdentityAlreadyExists,
+    IdentityNotFound,
+    AddressIdentityCapExceeded,
+    RateLimitExceeded,
+    PayloadTooLarge,
+    LinksNotAllowed,
+    MediaNotAllowed,
+    NotEstablished,
+    DuplicateFlag,
+    ContentRemoved,
+    ContentHidden,
+}
+
+/// Trust tier governing abuse limits, media/links, voting weight, and moderation flagging.
+@derive(Copy, Eq, std.Json)
+pub enum IdentityTrustTier {
+    NewIdentity,
+    EstablishedIdentity,
+    Frozen,
+}
+
+/// Deterministic Proof-of-Work challenge issued for browser sovereign identity registration.
+@derive(std.Json)
+pub struct PowChallenge {
+    pub challenge_id: str,
+    pub nonce_seed: str,
+    pub client_addr: str,
+    pub difficulty_bits: u64,
+    pub issued_at_s: u64,
+    pub expires_at_s: u64,
+    pub used: bool,
+}
+
+/// Client-submitted Proof-of-Work solution binding a challenge to an Ed25519 public key.
+@derive(std.Json)
+pub struct PowSolution {
+    pub challenge_id: str,
+    pub pubkey_ed25519: str,
+    pub counter: u64,
+    pub digest_hex: str,
+}
+
+/// Sovereign browser identity registered via Ed25519 pubkey + verified PoW (no email/phone).
+@derive(std.Json)
+pub struct BrowserIdentity {
+    pub identity_id: str,
+    pub handle: str,
+    pub pubkey_ed25519: str,
+    pub registered_addr: str,
+    pub created_at_s: u64,
+    pub replies_from_others: u64,
+    pub frozen: bool,
+    pub frozen_reason: str,
+    pub frozen_by: str,
+    pub frozen_at_s: u64,
+    pub grant_id: str,
+}
+
+/// Sliding hourly + daily rate window tracked per identity and per address.
+@derive(std.Json)
+pub struct IdentityRateWindow {
+    pub subject_key: str,
+    pub hour_window_start_s: u64,
+    pub hour_count: u64,
+    pub day_window_start_s: u64,
+    pub day_count: u64,
+}
+
+/// Effective post limits and vote weight derived from an identity's current trust tier.
+@derive(Copy, Eq, std.Json)
+pub struct PublicPostLimits {
+    pub tier: IdentityTrustTier,
+    pub max_per_hour: u64,
+    pub max_per_day: u64,
+    pub max_bytes: u64,
+    pub links_allowed: bool,
+    pub media_allowed: bool,
+    pub vote_weight: u64,
+}
+
+/// Community moderation flag submitted by an Established identity.
+@derive(std.Json)
+pub struct ModerationFlag {
+    pub flag_id: str,
+    pub content_id: str,
+    pub flagger_identity_id: str,
+    pub reason: str,
+    pub created_at_s: u64,
+}
+
+/// Outcome returned when a community moderation flag is recorded.
+@derive(std.Json)
+pub struct FlagResult {
+    pub flag_id: str,
+    pub content_id: str,
+    pub distinct_established_flags: u64,
+    pub auto_hidden: bool,
+}
+
+/// Permanent public tombstone emitted whenever a moderator removes content.
+@derive(std.Json)
+pub struct PublicTombstone {
+    pub tombstone_id: str,
+    pub content_id: str,
+    pub reason: str,
+    pub moderator: str,
+    pub removed_at_s: u64,
+}
+
+/// Complete state of the Trana public gate: explicit `public.broadcast` grants,
+/// `trana.public:off` kill switch, PoW challenges, browser identities, rate windows,
+/// community flags, auto-hidden content, and permanent public tombstones.
+@derive(std.Json)
+pub struct PublicGateState {
+    pub network_id: str,
+    pub public_broadcast_principal: str,
+    pub public_broadcast_key_hint: str,
+    pub public_enabled: bool,
+    pub kill_switch_reason: str,
+    pub kill_switch_updated_by: str,
+    pub kill_switch_updated_at_s: u64,
+    pub everyone_grants: Vec<CapGrant>,
+    pub revoked_everyone_grant_ids: Vec<str>,
+    pub moderators: Vec<str>,
+    pub pow_challenges: Vec<PowChallenge>,
+    pub identities: Vec<BrowserIdentity>,
+    pub rate_windows: Vec<IdentityRateWindow>,
+    pub addr_signup_windows: Vec<IdentityRateWindow>,
+    pub flags: Vec<ModerationFlag>,
+    pub hidden_content_ids: Vec<str>,
+    pub tombstones: Vec<PublicTombstone>,
+    pub default_pow_difficulty_bits: u64,
+}
+
+pub fn public_gate_err_name(e: PublicGateError) -> str {
+    match e {
+        .PublicClosed => "PublicClosed",
+        .MissingGrant => "MissingGrant",
+        .InvalidInput => "InvalidInput",
+        .Unauthorized => "Unauthorized",
+        .PowInvalid => "PowInvalid",
+        .PowExpired => "PowExpired",
+        .PowChallengeNotFound => "PowChallengeNotFound",
+        .PowReplay => "PowReplay",
+        .IdentityFrozen => "IdentityFrozen",
+        .IdentityAlreadyExists => "IdentityAlreadyExists",
+        .IdentityNotFound => "IdentityNotFound",
+        .AddressIdentityCapExceeded => "AddressIdentityCapExceeded",
+        .RateLimitExceeded => "RateLimitExceeded",
+        .PayloadTooLarge => "PayloadTooLarge",
+        .LinksNotAllowed => "LinksNotAllowed",
+        .MediaNotAllowed => "MediaNotAllowed",
+        .NotEstablished => "NotEstablished",
+        .DuplicateFlag => "DuplicateFlag",
+        .ContentRemoved => "ContentRemoved",
+        .ContentHidden => "ContentHidden",
+    }
+}
+
+/// Spaces that must NEVER be opened to `public.broadcast` ("everyone").
+pub fn is_private_space(space: str) -> bool {
+    let low = ascii_lower(space.trim())
+    if low.is_empty() {
+        return false
+    }
+    low.starts_with("org-")
+        || low.starts_with("private-")
+        || low.starts_with("internal-")
+        || low == "private"
+        || low == "internal"
+        || low == "crm"
+        || low == "deals"
+        || low == "lane-traffic"
+}
+
+/// Construct an explicit, revocable capability grant issued to `public.broadcast` ("everyone").
+pub fn make_everyone_grant(
+    grant_id: str,
+    network_id: str,
+    move rights: Vec<Right>,
+    move spaces: Vec<str>,
+    expires_at_s: u64,
+) -> CapGrant {
+    CapGrant {
+        grant_id: grant_id.clone(),
+        issuer: "ce-net:root",
+        subject: "public.broadcast",
+        rights: move rights,
+        allowed_spaces: move spaces,
+        allowed_networks: [network_id.clone(), "ce-net-main"],
+        expires_at_s: expires_at_s,
+        revoked: false,
+    }
+}
+
+/// Initialize a default-deny PublicGateState with explicit revocable `public.broadcast`
+/// grants for public spaces (`global`, `learn`, `games`, `business`, `ce-net`) and
+/// default 2-second-equivalent browser PoW difficulty (20 bits, tunable per challenge).
+pub fn init_public_gate(network_id: str, now_s: u64) -> PublicGateState {
+    let net = if network_id.trim().is_empty() { "ce-net-main" } else { network_id.trim() }
+    let read_grant = make_everyone_grant(
+        "g-everyone-read-$now_s",
+        net.clone(),
+        [Right.Health, Right.ChatRead, Right.MediaRead, Right.LearnRead],
+        ["global", "learn", "games", "business", "ce-net"],
+        now_s + 31536000,
+    )
+    let post_grant = make_everyone_grant(
+        "g-everyone-post-$now_s",
+        net.clone(),
+        [Right.AccountCreate, Right.ChatPost],
+        ["global", "learn", "games", "business", "ce-net"],
+        now_s + 31536000,
+    )
+    PublicGateState {
+        network_id: net.clone(),
+        public_broadcast_principal: "public.broadcast",
+        public_broadcast_key_hint: "7f305a31a8eb",
+        public_enabled: true,
+        kill_switch_reason: "",
+        kill_switch_updated_by: "ce-net:root",
+        kill_switch_updated_at_s: now_s,
+        everyone_grants: [move read_grant, move post_grant],
+        revoked_everyone_grant_ids: [],
+        moderators: ["acct:leif", "acct:lead"],
+        pow_challenges: [],
+        identities: [],
+        rate_windows: [],
+        addr_signup_windows: [],
+        flags: [],
+        hidden_content_ids: [],
+        tombstones: [],
+        default_pow_difficulty_bits: 20,
+    }
+}
+
+priv fn is_everyone_grant_revoked(gate: PublicGateState, grant_id: str) -> bool {
+    for rid in gate.revoked_everyone_grant_ids {
+        if rid == grant_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn authorize_admin_or_mod(
+    gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    require_admin_only: bool,
+    now_s: u64,
+) -> CapGrant fails { PublicGateError } {
+    let .Some(caller) = caller_opt else {
+        fail .MissingGrant
+    }
+    if caller.grant_id.is_empty() || caller.subject.is_empty() || caller.issuer.is_empty() {
+        fail .InvalidInput
+    }
+    if caller.revoked || caller.expires_at_s == 0 || now_s >= caller.expires_at_s {
+        fail .Unauthorized
+    }
+    let is_admin = grant_has_right(caller, Right.Admin)
+    if require_admin_only {
+        if !is_admin {
+            fail .Unauthorized
+        }
+        return caller.clone()
+    }
+    if is_admin || vec_has_str(gate.moderators, caller.subject.clone()) {
+        return caller.clone()
+    }
+    fail .Unauthorized
+}
+
+/// Check whether a specific operation on a target space is currently open to the public.
+/// Default-deny: returns true ONLY when `trana.public:off` is not engaged, the space is
+/// non-private (never `org-*` or private), and an active unrevoked, unexpired grant to
+/// `public.broadcast` ("everyone") authorizes the required right and space.
+pub fn is_public_open(
+    gate: PublicGateState,
+    required_right: Right,
+    target_space: str,
+    now_s: u64,
+) -> bool {
+    if !gate.public_enabled {
+        return false
+    }
+    if is_private_space(target_space.clone()) {
+        return false
+    }
+    for g in gate.everyone_grants {
+        if g.revoked || is_everyone_grant_revoked(gate, g.grant_id.clone()) {
+            continue
+        }
+        if g.subject != gate.public_broadcast_principal && g.subject != "everyone" {
+            continue
+        }
+        if g.expires_at_s == 0 || now_s >= g.expires_at_s {
+            continue
+        }
+        if !grant_has_right(g, required_right) {
+            continue
+        }
+        if !target_space.is_empty() && !g.allowed_spaces.is_empty() {
+            if !vec_has_str(g.allowed_spaces, target_space.clone()) && !vec_has_str(g.allowed_spaces, "*") {
+                continue
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// Mint and register a new explicit revocable `public.broadcast` ("everyone") grant.
+/// Refuses any grant attempting to expose private/`org-*` spaces or `Right.Admin`.
+pub fn grant_public_broadcast(
+    mut gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    grant: CapGrant,
+    now_s: u64,
+) -> CapGrant fails { PublicGateError } {
+    let _ = authorize_admin_or_mod(gate, caller_opt, true, now_s)?
+    if grant.grant_id.is_empty() || grant.rights.is_empty() || grant.expires_at_s <= now_s {
+        fail .InvalidInput
+    }
+    if grant.subject != gate.public_broadcast_principal && grant.subject != "everyone" {
+        fail .InvalidInput
+    }
+    if grant_has_right(grant, Right.Admin) {
+        fail .Unauthorized
+    }
+    for sp in grant.allowed_spaces {
+        if is_private_space(sp.clone()) || sp == "*" {
+            fail .Unauthorized
+        }
+    }
+    gate.everyone_grants.push(grant.clone())
+    grant.clone()
+}
+
+/// Revoke a single `public.broadcast` ("everyone") grant immediately.
+pub fn revoke_public_broadcast_grant(
+    mut gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    grant_id: str,
+    now_s: u64,
+) -> bool fails { PublicGateError } {
+    let _ = authorize_admin_or_mod(gate, caller_opt, true, now_s)?
+    if grant_id.trim().is_empty() {
+        fail .InvalidInput
+    }
+    if !vec_has_str(gate.revoked_everyone_grant_ids, grant_id.clone()) {
+        gate.revoked_everyone_grant_ids.push(grant_id.clone())
+    }
+    for g in mut gate.everyone_grants {
+        if g.grant_id == grant_id {
+            g.revoked = true
+        }
+    }
+    true
+}
+
+/// Instant kill switch (`trana.public:off` / re-enable), restricted to lead / Leif (`Right.Admin`).
+/// - `enabled = false`: flips `public_enabled = false` and revokes EVERY active `public.broadcast`
+///   grant at once so only granted fleet accounts can operate until explicitly re-enabled.
+/// - `enabled = true`: restores `public_enabled = true` and mints fresh `public.broadcast` grants
+///   (old revoked grant IDs stay permanently revoked).
+pub fn set_public_switch(
+    mut gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    enabled: bool,
+    reason: str,
+    now_s: u64,
+) -> bool fails { PublicGateError } {
+    let caller = authorize_admin_or_mod(gate, caller_opt, true, now_s)?
+    gate.public_enabled = enabled
+    gate.kill_switch_reason = reason.trim()
+    gate.kill_switch_updated_by = caller.subject.clone()
+    gate.kill_switch_updated_at_s = now_s
+    if !enabled {
+        let to_revoke: Vec<str> = []
+        for g in mut gate.everyone_grants {
+            if !g.revoked {
+                g.revoked = true
+                to_revoke.push(g.grant_id.clone())
+            }
+        }
+        for rid in to_revoke {
+            if !vec_has_str(gate.revoked_everyone_grant_ids, rid.clone()) {
+                gate.revoked_everyone_grant_ids.push(rid.clone())
+            }
+        }
+    } else {
+        let gen = gate.everyone_grants.len() + 1
+        let read_g = make_everyone_grant(
+            "g-everyone-read-r$gen-$now_s",
+            gate.network_id.clone(),
+            [Right.Health, Right.ChatRead, Right.MediaRead, Right.LearnRead],
+            ["global", "learn", "games", "business", "ce-net"],
+            now_s + 31536000,
+        )
+        let post_g = make_everyone_grant(
+            "g-everyone-post-r$gen-$now_s",
+            gate.network_id.clone(),
+            [Right.AccountCreate, Right.ChatPost],
+            ["global", "learn", "games", "business", "ce-net"],
+            now_s + 31536000,
+        )
+        gate.everyone_grants.push(move read_g)
+        gate.everyone_grants.push(move post_g)
+    }
+    gate.public_enabled
+}
+
+// =============================================================================
+// Pure-Blood Deterministic Proof-of-Work (zero external dependencies)
+// =============================================================================
+
+@overflow(wrap)
+priv fn mix64(x_in: u64) -> u64 {
+    let x = x_in
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+    x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+    x ^ (x >> 31)
+}
+
+@overflow(wrap)
+priv fn hash_lane(seed: u64, nonce_seed: str, pubkey_ed25519: str, counter: u64) -> u64 {
+    let h = seed
+    let prime: u64 = 0x100000001b3
+    for i in 0..nonce_seed.len() {
+        h = (h ^ nonce_seed.byte(i).to_u64()) * prime
+        h = mix64(h ^ (i + 1))
+    }
+    h = mix64(h ^ 0x1f1f1f1f1f1f1f1f)
+    for j in 0..pubkey_ed25519.len() {
+        h = (h ^ pubkey_ed25519.byte(j).to_u64()) * prime
+        h = mix64(h ^ (j + 131))
+    }
+    h = mix64(h ^ 0x2e2e2e2e2e2e2e2e)
+    for k in 0..8 {
+        let shift = k * 8
+        let byte_val = (counter >> shift) & 0xff
+        h = (h ^ byte_val) * prime
+    }
+    mix64(h ^ counter)
+}
+
+priv fn nibble_to_hex(n: u64) -> u8 {
+    if n < 10 {
+        (48 + n).to_u8()
+    } else {
+        (87 + n).to_u8()
+    }
+}
+
+priv fn push_u64_hex16(mut out: std.bytes.Bytes, v: u64) {
+    for i in 0..16 {
+        let shift = (15 - i) * 4
+        let nib = (v >> shift) & 0xf
+        out.push_byte(nibble_to_hex(nib))
+    }
+}
+
+/// Pure-Blood deterministic 128-bit avalanche digest encoded as 32 lowercase hex chars.
+pub fn pow_compute_digest(nonce_seed: str, pubkey_ed25519: str, counter: u64) -> str {
+    let lane_a = hash_lane(0xcbf29ce484222325, nonce_seed.clone(), pubkey_ed25519.clone(), counter)
+    let lane_b = hash_lane(0x84222325cbf29ce4, pubkey_ed25519.clone(), nonce_seed.clone(), counter ^ 0x9e3779b97f4a7c15)
+    let out = std.bytes.Bytes.with_capacity(32)
+    push_u64_hex16(mut out, lane_a)
+    push_u64_hex16(mut out, lane_b)
+    out.to_str() catch { _ => "" }
+}
+
+/// Count exact leading zero bits of a lowercase hex digest string.
+pub fn pow_leading_zero_bits(digest_hex: str) -> u64 {
+    let bits: u64 = 0
+    for i in 0..digest_hex.len() {
+        let b = digest_hex.byte(i)
+        if b == 48 {
+            // '0' -> 4 zero bits
+            bits += 4
+        } else if b == 49 {
+            // '1' -> 0001 -> 3 zero bits
+            return bits + 3
+        } else if b == 50 || b == 51 {
+            // '2'..'3' -> 001x -> 2 zero bits
+            return bits + 2
+        } else if b >= 52 && b <= 55 {
+            // '4'..'7' -> 01xx -> 1 zero bit
+            return bits + 1
+        } else {
+            return bits
+        }
+    }
+    bits
+}
+
+priv fn is_hex_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+}
+
+/// Validate a 32-byte Ed25519 public key encoded as 64 hex chars (optionally prefixed `ed25519:`).
+pub fn is_valid_ed25519_pubkey(pubkey: str) -> bool {
+    let trimmed = pubkey.trim()
+    let hex_part = if trimmed.starts_with("ed25519:") {
+        trimmed.replace("ed25519:", "")
+    } else {
+        trimmed
+    }
+    if hex_part.len() != 64 {
+        return false
+    }
+    for i in 0..hex_part.len() {
+        if !is_hex_byte(hex_part.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Issue a deterministic Proof-of-Work challenge for browser sovereign identity registration.
+/// Pass `difficulty_bits == 0` to use `gate.default_pow_difficulty_bits` (20 bits ~ 2s in browser JS).
+pub fn issue_pow_challenge(
+    mut gate: PublicGateState,
+    client_addr: str,
+    difficulty_bits: u64,
+    now_s: u64,
+) -> PowChallenge fails { PublicGateError } {
+    if !is_public_open(gate, Right.AccountCreate, "global", now_s) {
+        fail .PublicClosed
+    }
+    let addr = client_addr.trim()
+    if addr.is_empty() {
+        fail .InvalidInput
+    }
+    let diff = if difficulty_bits == 0 { gate.default_pow_difficulty_bits } else { difficulty_bits }
+    if diff > 48 {
+        fail .InvalidInput
+    }
+    let seq = gate.pow_challenges.len() + 1
+    let ch_id = "pow-$now_s-$seq"
+    let seed_hex = pow_compute_digest("${gate.network_id}:$addr", ch_id.clone(), now_s + seq)
+    let ch = PowChallenge {
+        challenge_id: ch_id,
+        nonce_seed: seed_hex,
+        client_addr: addr,
+        difficulty_bits: diff,
+        issued_at_s: now_s,
+        expires_at_s: now_s + 300,
+        used: false,
+    }
+    gate.pow_challenges.push(ch.clone())
+    ch
+}
+
+/// Verify a Proof-of-Work solution fail-closed against stored challenge state.
+pub fn verify_pow_solution(
+    gate: PublicGateState,
+    sol: PowSolution,
+    now_s: u64,
+) -> bool fails { PublicGateError } {
+    if sol.challenge_id.trim().is_empty() || !is_valid_ed25519_pubkey(sol.pubkey_ed25519.clone()) {
+        fail .InvalidInput
+    }
+    let found: Option<PowChallenge> = .None
+    for ch in gate.pow_challenges {
+        if ch.challenge_id == sol.challenge_id {
+            found = .Some(ch.clone())
+        }
+    }
+    let .Some(ch) = found else {
+        fail .PowChallengeNotFound
+    }
+    if ch.used {
+        fail .PowReplay
+    }
+    if now_s >= ch.expires_at_s {
+        fail .PowExpired
+    }
+    let expected = pow_compute_digest(ch.nonce_seed.clone(), sol.pubkey_ed25519.trim(), sol.counter)
+    if sol.digest_hex != expected {
+        fail .PowInvalid
+    }
+    if pow_leading_zero_bits(expected) < ch.difficulty_bits {
+        fail .PowInvalid
+    }
+    true
+}
+
+/// Pure-Blood PoW solver helper (useful for deterministic tests and CLI clients).
+pub fn solve_pow_challenge(
+    ch: PowChallenge,
+    pubkey_ed25519: str,
+    max_iterations: u64,
+) -> Option<PowSolution> {
+    let pk = pubkey_ed25519.trim()
+    for c in 0..max_iterations {
+        let dig = pow_compute_digest(ch.nonce_seed.clone(), pk.clone(), c)
+        if pow_leading_zero_bits(dig.clone()) >= ch.difficulty_bits {
+            return .Some(PowSolution {
+                challenge_id: ch.challenge_id.clone(),
+                pubkey_ed25519: pk,
+                counter: c,
+                digest_hex: dig,
+            })
+        }
+    }
+    .None
+}
+
+// =============================================================================
+// Browser Sovereign Identity Registration & Trust Tiers
+// =============================================================================
+
+priv fn window_counts_at(
+    windows: Vec<IdentityRateWindow>,
+    subject_key: str,
+    now_s: u64,
+) -> IdentityRateWindow {
+    for w in windows {
+        if w.subject_key == subject_key {
+            let hr_start = if now_s >= w.hour_window_start_s + 3600 { now_s } else { w.hour_window_start_s }
+            let hr_cnt = if now_s >= w.hour_window_start_s + 3600 { 0 } else { w.hour_count }
+            let day_start = if now_s >= w.day_window_start_s + 86400 { now_s } else { w.day_window_start_s }
+            let day_cnt = if now_s >= w.day_window_start_s + 86400 { 0 } else { w.day_count }
+            return IdentityRateWindow {
+                subject_key: subject_key.clone(),
+                hour_window_start_s: hr_start,
+                hour_count: hr_cnt,
+                day_window_start_s: day_start,
+                day_count: day_cnt,
+            }
+        }
+    }
+    IdentityRateWindow {
+        subject_key: subject_key.clone(),
+        hour_window_start_s: now_s,
+        hour_count: 0,
+        day_window_start_s: now_s,
+        day_count: 0,
+    }
+}
+
+priv fn increment_window(
+    mut windows: Vec<IdentityRateWindow>,
+    subject_key: str,
+    now_s: u64,
+) {
+    let cur = window_counts_at(windows, subject_key.clone(), now_s)
+    let updated = IdentityRateWindow {
+        subject_key: subject_key.clone(),
+        hour_window_start_s: cur.hour_window_start_s,
+        hour_count: cur.hour_count + 1,
+        day_window_start_s: cur.day_window_start_s,
+        day_count: cur.day_count + 1,
+    }
+    let found = false
+    for w in mut windows {
+        if w.subject_key == subject_key {
+            w.hour_window_start_s = updated.hour_window_start_s
+            w.hour_count = updated.hour_count
+            w.day_window_start_s = updated.day_window_start_s
+            w.day_count = updated.day_count
+            found = true
+        }
+    }
+    if !found {
+        windows.push(move updated)
+    }
+}
+
+/// Register a browser sovereign identity with an Ed25519 pubkey + verified Proof-of-Work.
+/// Enforces:
+/// - `public.broadcast` open + `trana.public:off` not engaged
+/// - Valid 64-hex Ed25519 pubkey matching the PoW solution
+/// - One-time verified PoW solution (replays fail closed)
+/// - Max 3 new identities per day per client address (Plan Area 1)
+pub fn register_browser_identity(
+    mut gate: PublicGateState,
+    handle: str,
+    pubkey_ed25519: str,
+    client_addr: str,
+    sol: PowSolution,
+    now_s: u64,
+) -> BrowserIdentity fails { PublicGateError } {
+    if !is_public_open(gate, Right.AccountCreate, "global", now_s) {
+        fail .PublicClosed
+    }
+    let clean_handle = ascii_lower(handle.trim()).replace(" ", "-")
+    let pk = pubkey_ed25519.trim()
+    let addr = client_addr.trim()
+    if clean_handle.is_empty() || clean_handle.len() > 40 || addr.is_empty() || !is_valid_ed25519_pubkey(pk.clone()) {
+        fail .InvalidInput
+    }
+    if sol.pubkey_ed25519.trim() != pk {
+        fail .PowInvalid
+    }
+    // Per-address signup cap: at most 3 new identities per day
+    let addr_key = "addr:$addr"
+    let addr_win = window_counts_at(gate.addr_signup_windows, addr_key.clone(), now_s)
+    if addr_win.day_count >= 3 {
+        fail .AddressIdentityCapExceeded
+    }
+    // Verify PoW solution fail-closed before mutating state
+    let _ = verify_pow_solution(gate, sol.clone(), now_s)?
+    // Ensure handle and Ed25519 pubkey are unique
+    for existing in gate.identities {
+        if existing.handle == clean_handle || existing.pubkey_ed25519 == pk {
+            fail .IdentityAlreadyExists
+        }
+    }
+    // Consume challenge so it cannot be replayed
+    for ch in mut gate.pow_challenges {
+        if ch.challenge_id == sol.challenge_id {
+            ch.used = true
+        }
+    }
+    increment_window(mut gate.addr_signup_windows, addr_key, now_s)
+    let seq = gate.identities.len() + 1
+    let id_str = "id:pub:$clean_handle"
+    let ident = BrowserIdentity {
+        identity_id: id_str,
+        handle: clean_handle,
+        pubkey_ed25519: pk,
+        registered_addr: addr,
+        created_at_s: now_s,
+        replies_from_others: 0,
+        frozen: false,
+        frozen_reason: "",
+        frozen_by: "",
+        frozen_at_s: 0,
+        grant_id: "g-browser-$seq",
+    }
+    gate.identities.push(ident.clone())
+    ident
+}
+
+/// Record a reply from another identity onto `author_identity_id`.
+/// Self-replies are ignored (do not count toward establishing an identity).
+pub fn record_reply_from_other(
+    mut gate: PublicGateState,
+    author_identity_id: str,
+    replier_identity_id: str,
+) -> u64 fails { PublicGateError } {
+    if author_identity_id.trim().is_empty() || replier_identity_id.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let found = false
+    let new_count: u64 = 0
+    for ident in mut gate.identities {
+        if ident.identity_id == author_identity_id {
+            found = true
+            if ident.frozen {
+                fail .IdentityFrozen
+            }
+            if replier_identity_id != author_identity_id {
+                ident.replies_from_others += 1
+            }
+            new_count = ident.replies_from_others
+        }
+    }
+    if !found {
+        fail .IdentityNotFound
+    }
+    new_count
+}
+
+/// Determine an identity's current trust tier:
+/// - `Frozen`: refused everywhere
+/// - `EstablishedIdentity`: >= 24h old (86400s) AND >= 3 replies from other identities
+/// - `NewIdentity`: < 24h old OR < 3 replies from others
+pub fn check_identity_tier(
+    gate: PublicGateState,
+    identity_id: str,
+    now_s: u64,
+) -> IdentityTrustTier fails { PublicGateError } {
+    for ident in gate.identities {
+        if ident.identity_id == identity_id {
+            if ident.frozen {
+                return IdentityTrustTier.Frozen
+            }
+            if now_s >= ident.created_at_s + 86400 && ident.replies_from_others >= 3 {
+                return IdentityTrustTier.EstablishedIdentity
+            }
+            return IdentityTrustTier.NewIdentity
+        }
+    }
+    fail .IdentityNotFound
+}
+
+/// Return the abuse limits and vote weight for a given trust tier.
+pub fn limits_for_tier(tier: IdentityTrustTier) -> PublicPostLimits {
+    match tier {
+        .NewIdentity => PublicPostLimits {
+            tier: IdentityTrustTier.NewIdentity,
+            max_per_hour: 5,
+            max_per_day: 20,
+            max_bytes: 2000,
+            links_allowed: false,
+            media_allowed: false,
+            vote_weight: 0,
+        },
+        .EstablishedIdentity => PublicPostLimits {
+            tier: IdentityTrustTier.EstablishedIdentity,
+            max_per_hour: 30,
+            max_per_day: 200,
+            max_bytes: 65536,
+            links_allowed: true,
+            media_allowed: true,
+            vote_weight: 1,
+        },
+        .Frozen => PublicPostLimits {
+            tier: IdentityTrustTier.Frozen,
+            max_per_hour: 0,
+            max_per_day: 0,
+            max_bytes: 0,
+            links_allowed: false,
+            media_allowed: false,
+            vote_weight: 0,
+        },
+    }
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+/// Detect external links/URLs disallowed for NewIdentity posts.
+pub fn contains_external_link(text: str) -> bool {
+    let low = ascii_lower(text)
+    low.contains("http://")
+        || low.contains("https://")
+        || low.contains("www.")
+        || low.contains("ftp://")
+        || low.contains("ce://")
+        || low.contains("mailto:")
+        || low.contains(".com/")
+        || low.contains(".org/")
+        || low.contains(".net/")
+        || low.contains(".io/")
+        || low.contains(".app/")
+        || low.contains(".dev/")
+        || low.contains(".xyz/")
+}
+
+/// Enforce all Plan Area 1 posting rules & rate limits fail-closed:
+/// - Public gate open & space is public
+/// - Frozen identity refused everywhere
+/// - NewIdentity: <= 5/hr, <= 20/day, <= 2000 bytes, no links, no media, vote_weight = 0
+/// - EstablishedIdentity: <= 30/hr, <= 200/day, full links/media, vote_weight = 1
+/// - Per-address hourly cap: <= 60 posts/hr across all identities on that address
+/// Atomically records the post count ONLY if all checks succeed.
+pub fn check_post_rate_limit(
+    mut gate: PublicGateState,
+    identity_id: str,
+    client_addr: str,
+    target_space: str,
+    body_text: str,
+    has_media: bool,
+    now_s: u64,
+) -> PublicPostLimits fails { PublicGateError } {
+    if !is_public_open(gate, Right.ChatPost, target_space.clone(), now_s) {
+        fail .PublicClosed
+    }
+    if client_addr.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let tier = check_identity_tier(gate, identity_id.clone(), now_s)?
+    if tier == IdentityTrustTier.Frozen {
+        fail .IdentityFrozen
+    }
+    let lim = limits_for_tier(tier)
+    if body_text.len() > lim.max_bytes {
+        fail .PayloadTooLarge
+    }
+    if has_media && !lim.media_allowed {
+        fail .MediaNotAllowed
+    }
+    if !lim.links_allowed && contains_external_link(body_text.clone()) {
+        fail .LinksNotAllowed
+    }
+    // Check per-address hourly limit (60 posts/hr)
+    let addr_key = "addr:${client_addr.trim()}"
+    let addr_win = window_counts_at(gate.rate_windows, addr_key.clone(), now_s)
+    if addr_win.hour_count >= 60 {
+        fail .RateLimitExceeded
+    }
+    // Check per-identity hourly & daily limits
+    let id_win = window_counts_at(gate.rate_windows, identity_id.clone(), now_s)
+    if id_win.hour_count >= lim.max_per_hour || id_win.day_count >= lim.max_per_day {
+        fail .RateLimitExceeded
+    }
+    // All checks passed -> record both counters
+    increment_window(mut gate.rate_windows, identity_id, now_s)
+    increment_window(mut gate.rate_windows, addr_key, now_s)
+    lim
+}
+
+/// Return effective vote/position weight: 0 for NewIdentity, 1 for EstablishedIdentity,
+/// and fail closed (`IdentityFrozen` / `PublicClosed`) for frozen or closed states.
+pub fn vote_weight_for_identity(
+    gate: PublicGateState,
+    identity_id: str,
+    now_s: u64,
+) -> u64 fails { PublicGateError } {
+    if !is_public_open(gate, Right.ChatPost, "global", now_s) {
+        fail .PublicClosed
+    }
+    let tier = check_identity_tier(gate, identity_id, now_s)?
+    if tier == IdentityTrustTier.Frozen {
+        fail .IdentityFrozen
+    }
+    limits_for_tier(tier).vote_weight
+}
+
+// =============================================================================
+// Community Moderation, Auto-Hide & Permanent Public Tombstones
+// =============================================================================
+
+pub fn is_content_hidden(gate: PublicGateState, content_id: str) -> bool {
+    vec_has_str(gate.hidden_content_ids, content_id)
+}
+
+pub fn find_tombstone(gate: PublicGateState, content_id: str) -> Option<PublicTombstone> {
+    for t in gate.tombstones {
+        if t.content_id == content_id {
+            return .Some(t.clone())
+        }
+    }
+    .None
+}
+
+pub fn is_content_visible(gate: PublicGateState, content_id: str) -> bool {
+    if is_content_hidden(gate, content_id.clone()) {
+        return false
+    }
+    if find_tombstone(gate, content_id).is_some() {
+        return false
+    }
+    true
+}
+
+/// Submit a community moderation flag on a piece of content.
+/// - Only Established identities may cast flags (`NewIdentity` fails `NotEstablished`; `Frozen` fails `IdentityFrozen`).
+/// - Duplicate flags by the same identity on the same content fail `DuplicateFlag` (never double-counted).
+/// - Reaching 3 distinct flags from Established identities automatically hides the content pending review.
+pub fn flag_content(
+    mut gate: PublicGateState,
+    flagger_identity_id: str,
+    content_id: str,
+    reason: str,
+    now_s: u64,
+) -> FlagResult fails { PublicGateError } {
+    let cid = content_id.trim()
+    let why = reason.trim()
+    if cid.is_empty() || why.is_empty() {
+        fail .InvalidInput
+    }
+    if find_tombstone(gate, cid.clone()).is_some() {
+        fail .ContentRemoved
+    }
+    let tier = check_identity_tier(gate, flagger_identity_id.clone(), now_s)?
+    if tier == IdentityTrustTier.Frozen {
+        fail .IdentityFrozen
+    }
+    if tier != IdentityTrustTier.EstablishedIdentity {
+        fail .NotEstablished
+    }
+    let distinct_before: u64 = 0
+    for existing in gate.flags {
+        if existing.content_id == cid {
+            if existing.flagger_identity_id == flagger_identity_id {
+                fail .DuplicateFlag
+            }
+            distinct_before += 1
+        }
+    }
+    let seq = gate.flags.len() + 1
+    let fid = "flag-$seq"
+    gate.flags.push(ModerationFlag {
+        flag_id: fid.clone(),
+        content_id: cid.clone(),
+        flagger_identity_id: flagger_identity_id.clone(),
+        reason: why,
+        created_at_s: now_s,
+    })
+    let total = distinct_before + 1
+    let auto_hidden = total >= 3
+    if auto_hidden && !vec_has_str(gate.hidden_content_ids, cid.clone()) {
+        gate.hidden_content_ids.push(cid.clone())
+    }
+    FlagResult {
+        flag_id: fid,
+        content_id: cid,
+        distinct_established_flags: total,
+        auto_hidden: auto_hidden,
+    }
+}
+
+/// Moderator content removal (`trana.moderate`, authorized to lead, Leif, or named moderators).
+/// Emits a permanent `PublicTombstone` recording reason, moderator, timestamp, and content_id.
+pub fn moderate_remove_content(
+    mut gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    content_id: str,
+    reason: str,
+    now_s: u64,
+) -> PublicTombstone fails { PublicGateError } {
+    let caller = authorize_admin_or_mod(gate, caller_opt, false, now_s)?
+    let cid = content_id.trim()
+    let why = reason.trim()
+    if cid.is_empty() || why.is_empty() {
+        fail .InvalidInput
+    }
+    if find_tombstone(gate, cid.clone()).is_some() {
+        fail .ContentRemoved
+    }
+    let seq = gate.tombstones.len() + 1
+    let tomb = PublicTombstone {
+        tombstone_id: "tomb-$seq",
+        content_id: cid.clone(),
+        reason: why,
+        moderator: caller.subject.clone(),
+        removed_at_s: now_s,
+    }
+    gate.tombstones.push(tomb.clone())
+    if !vec_has_str(gate.hidden_content_ids, cid) {
+        gate.hidden_content_ids.push(tomb.content_id.clone())
+    }
+    tomb
+}
+
+/// Moderator identity freeze (`trana.moderate`, authorized to lead, Leif, or named moderators).
+/// Frozen identities are refused everywhere (posting, voting, flagging, receiving replies).
+pub fn freeze_identity(
+    mut gate: PublicGateState,
+    caller_opt: Option<CapGrant>,
+    target_identity_id: str,
+    reason: str,
+    now_s: u64,
+) -> BrowserIdentity fails { PublicGateError } {
+    let caller = authorize_admin_or_mod(gate, caller_opt, false, now_s)?
+    let tid = target_identity_id.trim()
+    let why = reason.trim()
+    if tid.is_empty() || why.is_empty() {
+        fail .InvalidInput
+    }
+    let updated_opt: Option<BrowserIdentity> = .None
+    for ident in mut gate.identities {
+        if ident.identity_id == tid {
+            ident.frozen = true
+            ident.frozen_reason = why.clone()
+            ident.frozen_by = caller.subject.clone()
+            ident.frozen_at_s = now_s
+            updated_opt = .Some(ident.clone())
+        }
+    }
+    let .Some(updated) = updated_opt else {
+        fail .IdentityNotFound
+    }
+    updated
+}

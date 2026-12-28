@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>trana · ce://trana · blood-powered open network</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand-wrap">
+    <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
+    <span class="brand">trana</span>
+    <span class="pill mono">ce://trana</span>
+    <span class="pill pill-amber mono">blood 0.0.23</span>
+    <span class="pill pill-green mono">100% open source</span>
+  </div>
+  <nav class="desk-nav" aria-label="Main navigation">
+    <button class="nav-btn active" data-tab="learn">Learn</button>
+    <button class="nav-btn" data-tab="shorts">Shorts</button>
+    <button class="nav-btn" data-tab="watch">Watch &amp; Live</button>
+    <button class="nav-btn" data-tab="chat">Chat &amp; Gov</button>
+    <button class="nav-btn" data-tab="networks">Networks</button>
+  </nav>
+  <div class="top-actions">
+    <button id="btn-theme" class="btn btn-ghost mono" title="Toggle light/dark">Theme</button>
+    <button id="btn-account" class="btn btn-amber">Create Account (5s)</button>
+  </div>
+</header>
+
+<div id="identity-bar" class="identity-bar">
+  <div class="id-left">
+    <span class="mono muted">IDENTITY:</span>
+    <strong id="active-account-label">Guest (Onboarding Grant)</strong>
+    <span id="active-grant-badge" class="pill mono">g-public-onboarding</span>
+  </div>
+  <div class="id-right mono">
+    <span id="stat-summary">Loading Blood core...</span>
+  </div>
+</div>
+
+<main class="shell">
+  <!-- TAB 1: LEARN + KINDLY AI + FOREMAN DREAM BUILDER -->
+  <section id="tab-learn" class="tab-panel active">
+    <div class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow mono">TRANA LEARN · FOR LITTLE BROTHER &amp; EVERYONE</div>
+        <h1>Learn anything. Talk to Kindly. Build your dreams with ce-net &amp; Foreman.</h1>
+        <p class="lede">
+          Master complex topics—starting a business, building 3D games, coding in Blood &amp; Rust, robotics, and AI.
+          Create your sovereign capability account in 5 seconds, ask Kindly anything, and launch real projects with Foreman.
+        </p>
+        <div class="hero-cta">
+          <button id="hero-join-btn" class="btn btn-amber">Create My Account Now</button>
+          <button class="btn btn-ghost" data-jump-tab="shorts">Swipe 60s Shorts</button>
+          <button class="btn btn-ghost" data-jump-tab="watch">Watch Long Lessons &amp; Live</button>
+        </div>
+      </div>
+      <div class="hero-card">
+        <div class="mono label">ASK KINDLY &amp; AI MENTOR</div>
+        <div class="field-row">
+          <select id="kindly-topic" class="input">
+            <option value="Start a Business">Start a Business</option>
+            <option value="Build Games">Build Games</option>
+            <option value="Systems &amp; Blood Lang">Systems &amp; Blood Lang</option>
+            <option value="Robotics &amp; Electronics">Robotics &amp; Electronics</option>
+            <option value="AI &amp; Math">AI &amp; Math</option>
+          </select>
+        </div>
+        <textarea id="kindly-q" class="input" rows="3" placeholder="Ask anything... e.g. 'How do I start my first game studio business?' or 'Explain how 3D physics works!'"></textarea>
+        <div class="btn-row">
+          <button id="btn-ask-kindly" class="btn btn-amber">Ask Kindly</button>
+          <button id="btn-prefill-biz" class="btn btn-ghost btn-sm">Business idea?</button>
+          <button id="btn-prefill-game" class="btn btn-ghost btn-sm">Game idea?</button>
+        </div>
+        <div id="kindly-output" class="kindly-output"></div>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <div>
+        <h2>Trana Learn Feed</h2>
+        <p class="muted">Complex topics distilled into clear mental models, videos, and real projects.</p>
+      </div>
+      <div class="chip-row" id="learn-filters">
+        <button class="chip active" data-topic="ALL">All Topics</button>
+        <button class="chip" data-topic="Start a Business">Start a Business</button>
+        <button class="chip" data-topic="Build Games">Build Games</button>
+        <button class="chip" data-topic="Systems &amp; Blood Lang">Blood &amp; Security</button>
+        <button class="chip" data-topic="Robotics &amp; Electronics">Robotics</button>
+        <button class="chip" data-topic="AI &amp; Math">AI &amp; Math</button>
+      </div>
+    </div>
+    <div id="learn-grid" class="card-grid"></div>
+
+    <div class="dream-box">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow mono">CE-NET + FOREMAN DREAM-TO-REALITY ENGINE</div>
+          <h2>Turn Your Dream Into a Real Business, Game, or App</h2>
+          <p class="muted">Describe what you want to create—Foreman breaks it into milestones and helps you build it live on <code>ce://</code>.</p>
+        </div>
+      </div>
+      <div class="dream-grid">
+        <form id="dream-form" class="panel form-stack">
+          <div class="mono label">LAUNCH NEW DREAM PROJECT</div>
+          <input id="dream-title" class="input" placeholder="Project name (e.g. Voxel Racers 3D, Neighborhood 3D Print Shop)" required>
+          <select id="dream-kind" class="input">
+            <option value="Business">Business (First Customers &amp; Storefront)</option>
+            <option value="Game">Game (3D / 2D Playable on ce://)</option>
+            <option value="App">App (Blood Cell + Mobile UI)</option>
+            <option value="Hardware">Hardware / Robot (COTS Parts + CAD)</option>
+            <option value="Science">Science / Research Experiment</option>
+          </select>
+          <textarea id="dream-vision" class="input" rows="3" placeholder="What do you want to build and who will love it?" required></textarea>
+          <button type="submit" class="btn btn-amber">Send to Foreman Dream Builder</button>
+        </form>
+        <div class="panel">
+          <div class="mono label">ACTIVE DREAM PROJECTS ON FOREMAN</div>
+          <div id="dream-list" class="stack"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: SHORTS (TIKTOK-STYLE VERTICAL FEED) -->
+  <section id="tab-shorts" class="tab-panel">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow mono">TIKTOK-STYLE KNOWLEDGE &amp; BUILD SHORTS</div>
+        <h2>Swipe &amp; Share 60-Second Clips</h2>
+      </div>
+      <button id="btn-open-publish-short" class="btn btn-amber">+ Post Short Clip</button>
+    </div>
+    <div id="shorts-feed" class="shorts-grid"></div>
+  </section>
+
+  <!-- TAB 3: WATCH & LIVE (YOUTUBE + LIVE STREAMING) -->
+  <section id="tab-watch" class="tab-panel">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow mono">YOUTUBE + 3D CINEMA + LIVE STREAMING ON CE-NET</div>
+        <h2>Watch Deep Dives, 3D Cinema &amp; Live Streams</h2>
+      </div>
+      <div class="btn-row">
+        <select id="ranker-select" class="input" style="width:auto">
+          <option value="Chronological">Ranker: Chronological</option>
+          <option value="CommunityVoted">Ranker: Community Voted</option>
+          <option value="LearnMastery">Ranker: Learn Mastery</option>
+          <option value="TopicCurated">Ranker: Topic Curated</option>
+          <option value="KindlyResearch">Ranker: Kindly Research</option>
+        </select>
+        <button id="btn-open-publish-video" class="btn btn-amber">+ Upload Video</button>
+        <button id="btn-open-go-live" class="btn btn-live">Go Live Now</button>
+      </div>
+    </div>
+    <div id="live-banner-wrap"></div>
+    <div id="watch-grid" class="card-grid"></div>
+  </section>
+
+  <!-- TAB 4: CHAT, TRUST & EXISTING RUST CELLS -->
+  <section id="tab-chat" class="tab-panel">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow mono">CAPABILITY-GATED COMMUNICATIONS &amp; TRUST FOUNDATION</div>
+        <h2>Messaging, Rooms, Trust Vouches &amp; Live Rust Cells</h2>
+      </div>
+      <button id="btn-new-room" class="btn btn-ghost">+ New Room / DM</button>
+    </div>
+
+    <div class="chat-layout">
+      <aside class="panel">
+        <div class="mono label">ROOMS &amp; CHANNELS</div>
+        <div id="room-list" class="room-list"></div>
+        <hr class="sep">
+        <div class="mono label">LIVE RUST CELLS PRESERVED</div>
+        <div id="rust-cells-box" class="stack-sm">
+          <div class="muted mono">Checking live Rust cells...</div>
+        </div>
+      </aside>
+
+      <div class="panel chat-main">
+        <div class="chat-header">
+          <div>
+            <strong id="chat-room-title">Global Commons</strong>
+            <div id="chat-room-topic" class="muted sm"></div>
+          </div>
+          <span id="chat-room-space" class="pill mono">space:global</span>
+        </div>
+        <div id="message-list" class="message-list"></div>
+        <form id="message-form" class="chat-composer">
+          <input id="message-input" class="input" placeholder="Message this room (signed with your active capability grant)..." required>
+          <button type="submit" class="btn btn-amber">Send</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="two-col mt">
+      <div class="panel">
+        <div class="mono label">TRUST VOUCHING GRAPH</div>
+        <p class="muted sm">Trust on ce-net is built from explicit, verifiable vouches—never opaque algorithms.</p>
+        <form id="vouch-form" class="form-stack mt-sm">
+          <input id="vouch-to" class="input" placeholder="Target account (e.g. acct:kindly or acct:littlebro)" required>
+          <input id="vouch-reason" class="input" placeholder="Why do you vouch for them?" required>
+          <button type="submit" class="btn btn-ghost">Sign Trust Vouch</button>
+        </form>
+        <div id="vouch-list" class="stack-sm mt-sm"></div>
+      </div>
+
+      <div class="panel">
+        <div class="mono label">100% CAPABILITY GATE (DEFAULT DENY)</div>
+        <p class="muted sm">Every op checks an unforgeable capability grant. Test fail-closed denial or inspect active grants live:</p>
+        <div class="btn-row mt-sm">
+          <button id="btn-test-deny" class="btn btn-ghost">Test Default-Deny (No Grant)</button>
+        </div>
+        <div id="deny-result" class="mono code-box mt-sm">Click to verify fail-closed 403 MissingGrant</div>
+        <div id="grant-list" class="stack-sm mt-sm"></div>
+      </div>
+    </div>
+
+    <div class="two-col mt">
+      <div class="panel">
+        <div class="mono label">CRYPTOGRAPHIC VERIFIABLE VOTING (BLAKE3 · QUADRATIC · LIQUID · RANKED)</div>
+        <div id="gov-proposals" class="stack-sm"></div>
+        <div class="btn-row mt-sm">
+          <button id="btn-verify-tally" class="btn btn-amber btn-sm">Compute Verifiable BLAKE3 Tally</button>
+        </div>
+        <div id="tally-box" class="mono code-box mt-sm">Click to verify cryptographic tally digest</div>
+      </div>
+
+      <div class="panel">
+        <div class="mono label">IN-THREAD SOCIAL MARKETPLACE (BOUNTIES · MICRO-FACTORY · PASSKEY ESCROW)</div>
+        <div id="market-listings" class="stack-sm"></div>
+        <form id="market-form" class="form-stack mt-sm">
+          <input id="mkt-title" class="input" placeholder="Attach bounty / GPU / hardware listing to thread..." required>
+          <input id="mkt-price" class="input" type="number" value="5000" placeholder="Price (cents, e.g. 5000 = $50)">
+          <button type="submit" class="btn btn-ghost btn-sm">Create In-Thread Listing</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: ALL NETWORKS COMBINE OVER CE-NET -->
+  <section id="tab-networks" class="tab-panel">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow mono">100% OPEN SOURCE · FORKABLE · ALL NETWORKS COMBINE OVER CE-NET</div>
+        <h2>Federated Trana Networks</h2>
+        <p class="muted">Anyone can fork <code>trana-blood</code>, run a family, school, or community network, and combine over capability-gated <code>ce-net</code> sync.</p>
+      </div>
+      <div class="btn-row">
+        <button id="btn-export-bundle" class="btn btn-amber">Export Federation Bundle</button>
+        <button id="btn-view-vision" class="btn btn-ghost">Read Verbatim Vision</button>
+      </div>
+    </div>
+
+    <div id="network-grid" class="card-grid"></div>
+
+    <div class="two-col mt">
+      <form id="network-form" class="panel form-stack">
+        <div class="mono label">COMBINE / PEER ANOTHER NETWORK OVER CE-NET</div>
+        <input id="net-id" class="input" placeholder="Network ID (e.g. school-robotics-mesh)" required>
+        <input id="net-name" class="input" placeholder="Network name" required>
+        <input id="net-uri" class="input" placeholder="ce:// URI (e.g. ce://trana-robotics)" required>
+        <button type="submit" class="btn btn-amber">Peer Network</button>
+      </form>
+
+      <div class="panel">
+        <div class="mono label">FORK &amp; SELF-HOST IN 3 COMMANDS (MIT LICENSE)</div>
+        <pre class="code-box">git clone &lt;trana-blood&gt; &amp;&amp; cd trana-blood
+blood test --engine vm &amp;&amp; blood build -o ./bin/trana-blood-core
+./bin/trana-blood-core serve 18780 ./web ./data my-node my-network
+ce-scale-deploy trana 127.0.0.1:18780</pre>
+        <div id="bundle-output" class="mono code-box mt-sm" hidden></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- MOBILE BOTTOM NAV (Twinton Observatory pattern) -->
+<nav class="bottom-nav" aria-label="Mobile navigation">
+  <button class="bnav-btn active" data-tab="learn"><span>Learn</span></button>
+  <button class="bnav-btn" data-tab="shorts"><span>Shorts</span></button>
+  <button class="bnav-btn" data-tab="watch"><span>Watch</span></button>
+  <button class="bnav-btn" data-tab="chat"><span>Chat</span></button>
+  <button class="bnav-btn" data-tab="networks"><span>Mesh</span></button>
+</nav>
+
+<!-- MODAL: EASY 5-SECOND ACCOUNT CREATION -->
+<div id="modal-account" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow mono">SOVEREIGN CE-NET ACCOUNT IN 5 SECONDS</div>
+        <h3>Create Your Trana Account</h3>
+      </div>
+      <button class="btn btn-ghost btn-sm" data-close-modal>&times;</button>
+    </div>
+    <form id="account-form" class="form-stack">
+      <input id="acc-handle" class="input" placeholder="Choose a handle (e.g. littlebro, alex, builder1)" required>
+      <input id="acc-name" class="input" placeholder="Your display name" required>
+      <select id="acc-role" class="input">
+        <option value="Learner">Learner (Learn anything + Kindly AI + Foreman)</option>
+        <option value="Creator">Creator (Videos, Shorts &amp; Live Streams)</option>
+        <option value="Builder">Builder (Games, Businesses &amp; Blood Cells)</option>
+        <option value="Mentor">Mentor (Teach &amp; Vouch)</option>
+      </select>
+      <input id="acc-bio" class="input" placeholder="What do you dream of learning or building?">
+      <input id="acc-interests" class="input" placeholder="Interests (comma separated: games, business, robotics, coding)">
+      <button type="submit" class="btn btn-amber">Create Account &amp; Mint Capability Key</button>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: PUBLISH MEDIA / GO LIVE -->
+<div id="modal-media" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow mono">SHARE ANYTHING WITH EVERYONE</div>
+        <h3 id="media-modal-title">Publish Video / Short / Live Stream</h3>
+      </div>
+      <button class="btn btn-ghost btn-sm" data-close-modal>&times;</button>
+    </div>
+    <form id="media-form" class="form-stack">
+      <select id="med-kind" class="input">
+        <option value="ShortClip">Short Clip (TikTok-style 60s)</option>
+        <option value="LongVideo">Long Video (YouTube-style)</option>
+        <option value="LiveStream">Live Stream (Real-time Broadcast)</option>
+        <option value="GameDemo">Interactive Game / 3D Demo</option>
+      </select>
+      <input id="med-title" class="input" placeholder="Title" required>
+      <textarea id="med-desc" class="input" rows="3" placeholder="What will people learn or experience?" required></textarea>
+      <input id="med-space" class="input" value="global" placeholder="Space (global, learn, games, business, ce-net)">
+      <input id="med-url" class="input" placeholder="Optional stream/video URL or ce:// CID">
+      <button type="submit" class="btn btn-amber">Publish to Trana</button>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: VERBATIM VISION -->
+<div id="modal-vision" class="modal" hidden>
+  <div class="modal-card modal-wide">
+    <div class="modal-head">
+      <h3>Leif's Verbatim Vision (2026-12-29)</h3>
+      <button class="btn btn-ghost btn-sm" data-close-modal>&times;</button>
+    </div>
+    <pre id="vision-text" class="code-box vision-pre">Loading...</pre>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="./app.js"></script>
+</body>
+</html>

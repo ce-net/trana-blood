@@ -1,0 +1,917 @@
+namespace trana
+
+/// Supported distributed decision-making & cryptographic voting modes (Plan Area 3).
+@derive(Copy, Eq, std.Json)
+pub enum VotingMode {
+    OnePersonOneVote,
+    Quadratic,
+    RankedChoice,
+    LiquidDemocracy,
+    ReasonsFirst,
+}
+
+/// Fail-closed error variants for governance & cryptographic voting operations.
+@derive(Copy, Eq, std.Json)
+pub enum GovernanceError {
+    MissingGrant,
+    RevokedGrant,
+    ExpiredGrant,
+    InsufficientRight,
+    ScopeDenied,
+    InvalidInput,
+    ProposalNotFound,
+    ProposalClosed,
+    DelegationNotFound,
+    SelfDelegationDenied,
+    CycleDetected,
+    BudgetExceeded,
+    ReasoningTooShort,
+    DuplicateBallot,
+    InvalidOption,
+    InvalidWeight,
+    InvalidRanking,
+}
+
+/// Optional ALICE / Kindly impact simulation attached to a governance proposal.
+@derive(std.Json)
+pub struct ImpactSimulation {
+    pub engine: str,
+    pub summary: str,
+    pub estimated_cost_usd_cents: u64,
+    pub estimated_risk_score: u64,
+    pub projected_benefit_score: u64,
+    pub simulation_cid: str,
+}
+
+/// A capability-gated governance proposal linked to a ce-drive document CID, optional budget,
+/// and optional ALICE/Kindly impact simulation.
+@derive(std.Json)
+pub struct Proposal {
+    pub proposal_id: str,
+    pub title: str,
+    pub description: str,
+    pub topic: str,
+    pub space: str,
+    pub network: str,
+    pub thread_id: str,
+    pub doc_cid: str,
+    pub proposer: str,
+    pub mode: VotingMode,
+    pub options: Vec<str>,
+    pub credit_budget: u64,
+    pub budget_usd_cents: u64,
+    pub impact_sim: Option<ImpactSimulation>,
+    pub created_at_s: u64,
+    pub closes_at_s: u64,
+    pub closed: bool,
+}
+
+/// A cryptographically verifiable ballot cast by a sovereign identity.
+@derive(std.Json)
+pub struct Ballot {
+    pub ballot_id: str,
+    pub proposal_id: str,
+    pub voter: str,
+    pub choice: str,
+    pub rankings: Vec<str>,
+    pub weight: u64,
+    pub credits_spent: u64,
+    pub reasoning: str,
+    pub ballot_hash: str,
+    pub cast_at_s: u64,
+}
+
+/// Topic-scoped Liquid Democracy delegation with strict cycle prevention and instant revocation.
+@derive(std.Json)
+pub struct VoteDelegation {
+    pub delegation_id: str,
+    pub delegator: str,
+    pub delegatee: str,
+    pub topic: str,
+    pub space: str,
+    pub network: str,
+    pub created_at_s: u64,
+    pub revoked: bool,
+    pub revoked_at_s: u64,
+}
+
+/// Per-option breakdown inside a VerifiableTally.
+@derive(std.Json)
+pub struct TallyOption {
+    pub option: str,
+    pub votes: u64,
+    pub direct_ballots: u64,
+    pub delegated_votes: u64,
+    pub credits_spent: u64,
+    pub eliminated: bool,
+    pub eliminated_round: u64,
+}
+
+/// Deterministic, independently verifiable tally with BLAKE3 ballot hash chain & tally digest.
+@derive(std.Json)
+pub struct VerifiableTally {
+    pub proposal_id: str,
+    pub mode: VotingMode,
+    pub winner: str,
+    pub total_effective_votes: u64,
+    pub total_ballots: u64,
+    pub rounds_run: u64,
+    pub options: Vec<TallyOption>,
+    pub ballot_chain_root: str,
+    pub tally_digest: str,
+    pub computed_at_s: u64,
+}
+
+/// Self-contained persistent state for Trana governance.
+@derive(std.Json)
+pub struct GovernanceState {
+    pub proposals: Vec<Proposal>,
+    pub ballots: Vec<Ballot>,
+    pub delegations: Vec<VoteDelegation>,
+}
+
+pub fn empty_governance_state() -> GovernanceState {
+    GovernanceState {
+        proposals: [],
+        ballots: [],
+        delegations: [],
+    }
+}
+
+pub fn voting_mode_name(m: VotingMode) -> str {
+    match m {
+        .OnePersonOneVote => "OnePersonOneVote",
+        .Quadratic => "Quadratic",
+        .RankedChoice => "RankedChoice",
+        .LiquidDemocracy => "LiquidDemocracy",
+        .ReasonsFirst => "ReasonsFirst",
+    }
+}
+
+pub fn gov_err_name(e: GovernanceError) -> str {
+    match e {
+        .MissingGrant => "MissingGrant",
+        .RevokedGrant => "RevokedGrant",
+        .ExpiredGrant => "ExpiredGrant",
+        .InsufficientRight => "InsufficientRight",
+        .ScopeDenied => "ScopeDenied",
+        .InvalidInput => "InvalidInput",
+        .ProposalNotFound => "ProposalNotFound",
+        .ProposalClosed => "ProposalClosed",
+        .DelegationNotFound => "DelegationNotFound",
+        .SelfDelegationDenied => "SelfDelegationDenied",
+        .CycleDetected => "CycleDetected",
+        .BudgetExceeded => "BudgetExceeded",
+        .ReasoningTooShort => "ReasoningTooShort",
+        .DuplicateBallot => "DuplicateBallot",
+        .InvalidOption => "InvalidOption",
+        .InvalidWeight => "InvalidWeight",
+        .InvalidRanking => "InvalidRanking",
+    }
+}
+
+/// Deterministic lowercase 64-char hex BLAKE3 digest helper shared across trana modules.
+pub fn blake3_hex(input: str) -> str {
+    let raw = std.bytes.of_str(input)
+    let digest = std.hash.blake3(raw.view_of())
+    let hex = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(64)
+    for i in 0..32 {
+        let b = digest[i].to_u64()
+        let hi = (b >> 4) & 15
+        let lo = b & 15
+        out.push_byte(hex.byte(hi))
+        out.push_byte(hex.byte(lo))
+    }
+    out.to_str() catch { _ => "" }
+}
+
+fn map_trana_err_gov(e: TranaError) -> GovernanceError {
+    match e {
+        .MissingGrant => GovernanceError.MissingGrant,
+        .RevokedGrant => GovernanceError.RevokedGrant,
+        .ExpiredGrant => GovernanceError.ExpiredGrant,
+        .InsufficientRight => GovernanceError.InsufficientRight,
+        .EscalationDenied => GovernanceError.InsufficientRight,
+        .ScopeDenied => GovernanceError.ScopeDenied,
+        .NetworkNotTrusted => GovernanceError.ScopeDenied,
+        .NotFound => GovernanceError.ProposalNotFound,
+        .AlreadyExists => GovernanceError.DuplicateBallot,
+        .InvalidInput => GovernanceError.InvalidInput,
+    }
+}
+
+fn auth_gov(
+    trana_st: TranaState,
+    grant_opt: Option<CapGrant>,
+    required: Right,
+    space: str,
+    network: str,
+    now_s: u64,
+) -> CapGrant fails { GovernanceError } {
+    authorize(trana_st, grant_opt, required, space, network, now_s) catch {
+        e => fail map_trana_err_gov(e)
+    }
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    g.clone()
+}
+
+fn str_char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() {
+        n += 1
+    }
+    n
+}
+
+fn find_proposal(gov: GovernanceState, proposal_id: str) -> Option<Proposal> {
+    for p in gov.proposals {
+        if p.proposal_id == proposal_id {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+/// Computes the canonical deterministic BLAKE3 receipt hash for a ballot.
+pub fn compute_ballot_hash(
+    proposal_id: str,
+    voter: str,
+    choice: str,
+    rankings: Vec<str>,
+    weight: u64,
+    credits_spent: u64,
+    reasoning: str,
+    cast_at_s: u64,
+) -> str {
+    let joined_ranks = std.text.join(rankings, ",")
+    let payload = "trana:ballot:v1|$proposal_id|$voter|$choice|$joined_ranks|$weight|$credits_spent|$reasoning|$cast_at_s"
+    blake3_hex(payload)
+}
+
+/// Verifies that a ballot's stored cryptographic receipt matches its current fields.
+pub fn verify_ballot_receipt(b: Ballot) -> bool {
+    let expected = compute_ballot_hash(
+        b.proposal_id.clone(),
+        b.voter.clone(),
+        b.choice.clone(),
+        b.rankings.clone(),
+        b.weight,
+        b.credits_spent,
+        b.reasoning.clone(),
+        b.cast_at_s,
+    )
+    b.ballot_hash == expected
+}
+
+/// Create a capability-gated proposal linked to a ce-drive document CID, optional budget,
+/// and optional ALICE/Kindly impact simulation.
+pub fn create_proposal(
+    trana_st: TranaState,
+    mut gov: GovernanceState,
+    grant_opt: Option<CapGrant>,
+    title: str,
+    description: str,
+    topic: str,
+    space: str,
+    thread_id: str,
+    doc_cid: str,
+    mode: VotingMode,
+    move options: Vec<str>,
+    credit_budget: u64,
+    budget_usd_cents: u64,
+    move impact_sim: Option<ImpactSimulation>,
+    closes_at_s: u64,
+    now_s: u64,
+) -> Proposal fails { GovernanceError } {
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    let g = auth_gov(trana_st, grant_opt, Right.RoomCreate, sp.clone(), trana_st.network_id.clone(), now_s)?
+
+    if title.trim().is_empty() || topic.trim().is_empty() || doc_cid.trim().is_empty() {
+        fail .InvalidInput
+    }
+    if closes_at_s <= now_s {
+        fail .InvalidInput
+    }
+    if options.len() < 2 {
+        fail .InvalidInput
+    }
+    // Reject empty or duplicate option names
+    let cleaned_opts: Vec<str> = []
+    for opt in options {
+        let c = opt.trim()
+        if c.is_empty() || vec_has_str(cleaned_opts, c.clone()) {
+            fail .InvalidInput
+        }
+        cleaned_opts.push(move c)
+    }
+    let effective_budget = match mode {
+        .Quadratic => {
+            if credit_budget == 0 {
+                fail .InvalidInput
+            }
+            credit_budget
+        },
+        _ => credit_budget,
+    }
+    if impact_sim is .Some(sim) {
+        if sim.engine.trim().is_empty() || sim.summary.trim().is_empty() {
+            fail .InvalidInput
+        }
+        if sim.estimated_risk_score > 100 || sim.projected_benefit_score > 100 {
+            fail .InvalidInput
+        }
+    }
+
+    let idx = gov.proposals.len() + 1
+    let pid = "prop-$idx-$now_s"
+    let prop = Proposal {
+        proposal_id: move pid,
+        title: title.trim(),
+        description: description.trim(),
+        topic: topic.trim(),
+        space: move sp,
+        network: trana_st.network_id.clone(),
+        thread_id: thread_id.trim(),
+        doc_cid: doc_cid.trim(),
+        proposer: g.subject.clone(),
+        mode: mode,
+        options: move cleaned_opts,
+        credit_budget: effective_budget,
+        budget_usd_cents: budget_usd_cents,
+        impact_sim: move impact_sim,
+        created_at_s: now_s,
+        closes_at_s: closes_at_s,
+        closed: false,
+    }
+    gov.proposals.push(prop.clone())
+    prop
+}
+
+/// Finds the active delegatee for `account` in `(topic, space, network)`.
+/// Prefers an exact topic match over a wildcard `"*"` delegation.
+fn active_delegatee_for(
+    gov: GovernanceState,
+    account: str,
+    topic: str,
+    space: str,
+    network: str,
+) -> Option<str> {
+    let wildcard: Option<str> = .None
+    for d in gov.delegations {
+        if !d.revoked && d.delegator == account && d.space == space && d.network == network {
+            if d.topic == topic {
+                return .Some(d.delegatee.clone())
+            }
+            if d.topic == "*" {
+                wildcard = .Some(d.delegatee.clone())
+            }
+        }
+    }
+    wildcard
+}
+
+/// Topic-scoped Liquid Democracy delegation with strict cycle detection (A->B->A fails closed).
+pub fn delegate_vote(
+    trana_st: TranaState,
+    mut gov: GovernanceState,
+    grant_opt: Option<CapGrant>,
+    delegatee: str,
+    topic: str,
+    space: str,
+    now_s: u64,
+) -> VoteDelegation fails { GovernanceError } {
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    let g = auth_gov(trana_st, grant_opt, Right.GrantDelegate, sp.clone(), trana_st.network_id.clone(), now_s)?
+    let delegator = g.subject.clone()
+    let target = delegatee.trim()
+    let clean_topic = topic.trim()
+
+    if target.is_empty() || clean_topic.is_empty() {
+        fail .InvalidInput
+    }
+    if delegator == target {
+        fail .SelfDelegationDenied
+    }
+
+    // Strict cycle detection: walk active delegation graph starting from `target`.
+    // If any path reaches `delegator` (or cycles internally), fail closed with CycleDetected.
+    let visited: Vec<str> = [delegator.clone()]
+    let curr = target.clone()
+    let max_hops = gov.delegations.len() + 4
+    let hops: u64 = 0
+    while hops < max_hops {
+        if vec_has_str(visited, curr.clone()) {
+            fail .CycleDetected
+        }
+        visited.push(curr.clone())
+        let next_opt = active_delegatee_for(gov, curr.clone(), clean_topic.clone(), sp.clone(), trana_st.network_id.clone())
+        let .Some(next_acc) = next_opt else {
+            break
+        }
+        curr = move next_acc
+        hops += 1
+    }
+    if hops >= max_hops {
+        fail .CycleDetected
+    }
+
+    // Supersede any prior active delegation by the same delegator on the exact same topic/space/network.
+    for d in mut gov.delegations {
+        if !d.revoked && d.delegator == delegator && d.topic == clean_topic && d.space == sp && d.network == trana_st.network_id {
+            d.revoked = true
+            d.revoked_at_s = now_s
+        }
+    }
+
+    let idx = gov.delegations.len() + 1
+    let del = VoteDelegation {
+        delegation_id: "del-$idx-$now_s",
+        delegator: move delegator,
+        delegatee: move target,
+        topic: move clean_topic,
+        space: move sp,
+        network: trana_st.network_id.clone(),
+        created_at_s: now_s,
+        revoked: false,
+        revoked_at_s: 0,
+    }
+    gov.delegations.push(del.clone())
+    del
+}
+
+/// Instant revocation of a Liquid Democracy vote delegation.
+pub fn revoke_vote_delegation(
+    trana_st: TranaState,
+    mut gov: GovernanceState,
+    grant_opt: Option<CapGrant>,
+    delegation_id: str,
+    now_s: u64,
+) -> bool fails { GovernanceError } {
+    let g = auth_gov(trana_st, grant_opt, Right.GrantRevoke, "", trana_st.network_id.clone(), now_s)?
+    if delegation_id.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let is_admin = grant_has_right(g, Right.Admin)
+    let found = false
+    for d in mut gov.delegations {
+        if d.delegation_id == delegation_id {
+            if !is_admin && d.delegator != g.subject {
+                fail .InsufficientRight
+            }
+            d.revoked = true
+            d.revoked_at_s = now_s
+            found = true
+            break
+        }
+    }
+    if !found {
+        fail .DelegationNotFound
+    }
+    true
+}
+
+/// Cast a cryptographically receipted ballot enforcing all mode-specific rules:
+/// - Quadratic: `credits_spent = weight * weight <= prop.credit_budget`
+/// - ReasonsFirst: `reasoning` must have >= 20 non-whitespace-trimmed characters
+/// - RankedChoice: non-empty duplicate-free rankings from `prop.options`
+/// - OnePersonOneVote / LiquidDemocracy: valid option, weight == 1
+pub fn cast_ballot(
+    trana_st: TranaState,
+    mut gov: GovernanceState,
+    grant_opt: Option<CapGrant>,
+    proposal_id: str,
+    choice: str,
+    move rankings: Vec<str>,
+    weight: u64,
+    reasoning: str,
+    now_s: u64,
+) -> Ballot fails { GovernanceError } {
+    let .Some(prop) = find_proposal(gov, proposal_id.clone()) else {
+        fail .ProposalNotFound
+    }
+    let g = auth_gov(trana_st, grant_opt, Right.ChatPost, prop.space.clone(), prop.network.clone(), now_s)?
+
+    if prop.closed || now_s >= prop.closes_at_s {
+        fail .ProposalClosed
+    }
+    // Enforce single ballot per voter per proposal
+    for existing in gov.ballots {
+        if existing.proposal_id == proposal_id && existing.voter == g.subject {
+            fail .DuplicateBallot
+        }
+    }
+
+    let clean_reason = reasoning.trim()
+    let final_choice = choice.trim()
+    let final_rankings: Vec<str> = []
+    let final_weight: u64 = 1
+    let credits_spent: u64 = 1
+
+    match prop.mode {
+        .OnePersonOneVote => {
+            if !vec_has_str(prop.options, final_choice.clone()) {
+                fail .InvalidOption
+            }
+            if weight != 1 {
+                fail .InvalidWeight
+            }
+            final_weight = 1
+            credits_spent = 1
+        },
+        .LiquidDemocracy => {
+            if !vec_has_str(prop.options, final_choice.clone()) {
+                fail .InvalidOption
+            }
+            if weight != 1 {
+                fail .InvalidWeight
+            }
+            final_weight = 1
+            credits_spent = 1
+        },
+        .Quadratic => {
+            if !vec_has_str(prop.options, final_choice.clone()) {
+                fail .InvalidOption
+            }
+            if weight == 0 {
+                fail .InvalidWeight
+            }
+            // Guard against u64 multiplication overflow before computing weight * weight
+            if weight > 1000000000 || weight > prop.credit_budget {
+                fail .BudgetExceeded
+            }
+            let cost = weight * weight
+            if cost > prop.credit_budget {
+                fail .BudgetExceeded
+            }
+            final_weight = weight
+            credits_spent = cost
+        },
+        .ReasonsFirst => {
+            if !vec_has_str(prop.options, final_choice.clone()) {
+                fail .InvalidOption
+            }
+            if weight != 1 {
+                fail .InvalidWeight
+            }
+            if str_char_count(clean_reason.clone()) < 20 {
+                fail .ReasoningTooShort
+            }
+            final_weight = 1
+            credits_spent = 1
+        },
+        .RankedChoice => {
+            if weight != 1 {
+                fail .InvalidWeight
+            }
+            if rankings.is_empty() {
+                fail .InvalidRanking
+            }
+            for r in rankings {
+                let cr = r.trim()
+                if !vec_has_str(prop.options, cr.clone()) {
+                    fail .InvalidOption
+                }
+                if vec_has_str(final_rankings, cr.clone()) {
+                    fail .InvalidRanking
+                }
+                final_rankings.push(move cr)
+            }
+            let top = final_rankings[0].clone()
+            if !final_choice.is_empty() && final_choice != top {
+                fail .InvalidRanking
+            }
+            final_choice = move top
+            final_weight = 1
+            credits_spent = 1
+        },
+    }
+
+    let bhash = compute_ballot_hash(
+        proposal_id.clone(),
+        g.subject.clone(),
+        final_choice.clone(),
+        final_rankings.clone(),
+        final_weight,
+        credits_spent,
+        clean_reason.clone(),
+        now_s,
+    )
+    let idx = gov.ballots.len() + 1
+    let ballot = Ballot {
+        ballot_id: "bal-$idx-$now_s",
+        proposal_id: proposal_id.clone(),
+        voter: g.subject.clone(),
+        choice: move final_choice,
+        rankings: move final_rankings,
+        weight: final_weight,
+        credits_spent: credits_spent,
+        reasoning: move clean_reason,
+        ballot_hash: move bhash,
+        cast_at_s: now_s,
+    }
+    gov.ballots.push(ballot.clone())
+    ballot
+}
+
+fn find_direct_ballot_choice(ballots: Vec<Ballot>, voter: str) -> Option<str> {
+    for b in ballots {
+        if b.voter == voter {
+            return .Some(b.choice.clone())
+        }
+    }
+    .None
+}
+
+fn find_option_index(opts: Vec<str>, target: str) -> Option<u64> {
+    for i in 0..opts.len() {
+        if opts[i] == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Computes a deterministic, independently verifiable tally across all nodes:
+/// - Resolves transitive Liquid Democracy delegations (respecting revocations & direct overrides)
+/// - Runs full Instant-Runoff Elimination for RankedChoice voting
+/// - Sums Quadratic / 1p1v / ReasonsFirst weights
+/// - Computes deterministic BLAKE3 `ballot_chain_root` and `tally_digest`
+pub fn compute_verifiable_tally(
+    trana_st: TranaState,
+    gov: GovernanceState,
+    grant_opt: Option<CapGrant>,
+    proposal_id: str,
+    now_s: u64,
+) -> VerifiableTally fails { GovernanceError } {
+    let .Some(prop) = find_proposal(gov, proposal_id.clone()) else {
+        fail .ProposalNotFound
+    }
+    let _g = auth_gov(trana_st, grant_opt, Right.ChatRead, prop.space.clone(), prop.network.clone(), now_s)?
+
+    // Collect ballots for this proposal
+    let prop_ballots: Vec<Ballot> = []
+    for b in gov.ballots {
+        if b.proposal_id == proposal_id {
+            prop_ballots.push(b.clone())
+        }
+    }
+
+    // Sort ballots deterministically by voter ID for order-independent hash chain across nodes
+    let sorted_ballots = prop_ballots.clone()
+    sorted_ballots.sort_by { a, b =>
+        if a.voter < b.voter {
+            Ordering.Less
+        } else if a.voter > b.voter {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+
+    // Build deterministic BLAKE3 ballot hash chain binding BOTH stored ballot_hash AND live fields
+    let chain = blake3_hex("trana:chain:genesis:v1|$proposal_id")
+    for b in sorted_ballots {
+        let live_hash = compute_ballot_hash(
+            b.proposal_id.clone(),
+            b.voter.clone(),
+            b.choice.clone(),
+            b.rankings.clone(),
+            b.weight,
+            b.credits_spent,
+            b.reasoning.clone(),
+            b.cast_at_s,
+        )
+        let stored_hash = b.ballot_hash.clone()
+        let bid = b.ballot_id.clone()
+        chain = blake3_hex("trana:chain:step:v1|$chain|$bid|$stored_hash|$live_hash")
+    }
+
+    let opt_count = prop.options.len()
+    let tally_opts: Vec<TallyOption> = []
+    for opt in prop.options {
+        tally_opts.push(TallyOption {
+            option: opt.clone(),
+            votes: 0,
+            direct_ballots: 0,
+            delegated_votes: 0,
+            credits_spent: 0,
+            eliminated: false,
+            eliminated_round: 0,
+        })
+    }
+
+    let rounds_run: u64 = 1
+    let winner = ""
+    let total_effective_votes: u64 = 0
+
+    match prop.mode {
+        .RankedChoice => {
+            // Track direct first-preference ballots & credits
+            for b in sorted_ballots {
+                if !b.rankings.is_empty() {
+                    let top = b.rankings[0].clone()
+                    if find_option_index(prop.options, top) is .Some(idx) {
+                        tally_opts[idx].direct_ballots += 1
+                        tally_opts[idx].credits_spent += b.credits_spent
+                    }
+                }
+            }
+
+            // Instant-Runoff Voting (IRV) rounds
+            let round: u64 = 1
+            let active_count = opt_count
+            while active_count > 0 {
+                rounds_run = round
+                let round_votes: Vec<u64> = Vec.filled<u64>(opt_count, 0)
+                let round_total: u64 = 0
+
+                for b in sorted_ballots {
+                    for pref in b.rankings {
+                        if find_option_index(prop.options, pref.clone()) is .Some(idx) {
+                            if !tally_opts[idx].eliminated {
+                                round_votes[idx] += 1
+                                round_total += 1
+                                break
+                            }
+                        }
+                    }
+                }
+
+                // Update visible option vote counts for current round
+                for i in 0..opt_count {
+                    if !tally_opts[i].eliminated {
+                        tally_opts[i].votes = round_votes[i]
+                    }
+                }
+                total_effective_votes = round_total
+
+                if round_total == 0 {
+                    break
+                }
+
+                // Check for strict majority (> 50%)
+                let found_winner = false
+                for i in 0..opt_count {
+                    if !tally_opts[i].eliminated && round_votes[i] * 2 > round_total {
+                        winner = prop.options[i].clone()
+                        found_winner = true
+                        break
+                    }
+                }
+                if found_winner {
+                    break
+                }
+
+                if active_count <= 1 {
+                    for i in 0..opt_count {
+                        if !tally_opts[i].eliminated {
+                            winner = prop.options[i].clone()
+                            break
+                        }
+                    }
+                    break
+                }
+
+                // Eliminate the active option with the fewest votes (deterministic tie-break: last index)
+                let min_votes = std.u64.MAX
+                let elim_idx: u64 = 0
+                let has_elim = false
+                for i in 0..opt_count {
+                    if !tally_opts[i].eliminated {
+                        if !has_elim || round_votes[i] <= min_votes {
+                            min_votes = round_votes[i]
+                            elim_idx = i
+                            has_elim = true
+                        }
+                    }
+                }
+                if !has_elim {
+                    break
+                }
+                tally_opts[elim_idx].eliminated = true
+                tally_opts[elim_idx].eliminated_round = round
+                active_count -= 1
+                round += 1
+            }
+        },
+        _ => {
+            // Direct ballots (OnePersonOneVote, Quadratic, ReasonsFirst, LiquidDemocracy)
+            for b in sorted_ballots {
+                if find_option_index(prop.options, b.choice.clone()) is .Some(idx) {
+                    tally_opts[idx].direct_ballots += 1
+                    tally_opts[idx].votes += b.weight
+                    tally_opts[idx].credits_spent += b.credits_spent
+                    total_effective_votes += b.weight
+                }
+            }
+
+            // Liquid Democracy transitive delegation resolution
+            if prop.mode == VotingMode.LiquidDemocracy {
+                // Collect unique active delegators in this space/network/topic (or "*")
+                let delegators: Vec<str> = []
+                for d in gov.delegations {
+                    if !d.revoked && d.space == prop.space && d.network == prop.network {
+                        if d.topic == prop.topic || d.topic == "*" {
+                            if !vec_has_str(delegators, d.delegator.clone()) {
+                                delegators.push(d.delegator.clone())
+                            }
+                        }
+                    }
+                }
+                // Deterministic order
+                delegators.sort_by { a, b =>
+                    if a < b {
+                        Ordering.Less
+                    } else if a > b {
+                        Ordering.Greater
+                    } else {
+                        Ordering.Equal
+                    }
+                }
+
+                for del_acc in delegators {
+                    // Direct vote overrides any outgoing delegation
+                    if find_direct_ballot_choice(sorted_ballots, del_acc.clone()).is_some() {
+                        continue
+                    }
+                    // Walk delegation chain transitively until hitting a direct voter
+                    let visited: Vec<str> = [del_acc.clone()]
+                    let curr = del_acc.clone()
+                    let max_hops = gov.delegations.len() + 4
+                    let hops: u64 = 0
+                    while hops < max_hops {
+                        let next_opt = active_delegatee_for(gov, curr.clone(), prop.topic.clone(), prop.space.clone(), prop.network.clone())
+                        let .Some(next_acc) = next_opt else {
+                            break
+                        }
+                        if vec_has_str(visited, next_acc.clone()) {
+                            break
+                        }
+                        visited.push(next_acc.clone())
+                        if find_direct_ballot_choice(sorted_ballots, next_acc.clone()) is .Some(rep_choice) {
+                            if find_option_index(prop.options, rep_choice) is .Some(idx) {
+                                tally_opts[idx].delegated_votes += 1
+                                tally_opts[idx].votes += 1
+                                total_effective_votes += 1
+                            }
+                            break
+                        }
+                        curr = move next_acc
+                        hops += 1
+                    }
+                }
+            }
+
+            // Determine winner (strictly highest votes; empty on 0 votes or top tie)
+            let best_votes: u64 = 0
+            let best_opt = ""
+            let tied = false
+            for t in tally_opts {
+                if t.votes > best_votes {
+                    best_votes = t.votes
+                    best_opt = t.option.clone()
+                    tied = false
+                } else if t.votes == best_votes && best_votes > 0 {
+                    tied = true
+                }
+            }
+            if best_votes > 0 && !tied {
+                winner = move best_opt
+            }
+        },
+    }
+
+    // Build canonical deterministic tally digest (excludes computed_at_s so any node reproduces identically)
+    let opt_parts: Vec<str> = []
+    for t in tally_opts {
+        let oname = t.option.clone()
+        let ovotes = t.votes
+        let odirect = t.direct_ballots
+        let odel = t.delegated_votes
+        let ocred = t.credits_spent
+        let oelim = if t.eliminated { "1" } else { "0" }
+        let oer = t.eliminated_round
+        opt_parts.push("$oname:$ovotes:$odirect:$odel:$ocred:$oelim:$oer")
+    }
+    let opts_canonical = std.text.join(opt_parts, ";")
+    let mname = voting_mode_name(prop.mode)
+    let total_ballots = sorted_ballots.len()
+    let tally_payload = "trana:tally:v1|$proposal_id|$mname|$chain|$winner|$total_effective_votes|$total_ballots|$rounds_run|$opts_canonical"
+    let digest = blake3_hex(tally_payload)
+
+    VerifiableTally {
+        proposal_id: proposal_id.clone(),
+        mode: prop.mode,
+        winner: move winner,
+        total_effective_votes: total_effective_votes,
+        total_ballots: total_ballots,
+        rounds_run: rounds_run,
+        options: move tally_opts,
+        ballot_chain_root: move chain,
+        tally_digest: move digest,
+        computed_at_s: now_s,
+    }
+}

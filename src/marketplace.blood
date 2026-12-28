@@ -1,0 +1,594 @@
+namespace trana
+
+/// In-thread native social marketplace listing categories (Plan Area 4).
+@derive(Copy, Eq, std.Json)
+pub enum ListingKind {
+    Tip,
+    Bounty,
+    GpuRental,
+    HardwareRoyalty,
+    MicroFactoryBid,
+    DatasetAccess,
+    GameAsset,
+}
+
+/// Strict finite-state lifecycle for marketplace escrow contracts.
+@derive(Copy, Eq, std.Json)
+pub enum EscrowStatus {
+    Open,
+    Funded,
+    InProgress,
+    Delivered,
+    Verified,
+    Released,
+    Disputed,
+    Refunded,
+}
+
+/// Fail-closed error variants for in-thread marketplace & escrow operations.
+@derive(Copy, Eq, std.Json)
+pub enum MarketplaceError {
+    MissingGrant,
+    RevokedGrant,
+    ExpiredGrant,
+    InsufficientRight,
+    ScopeDenied,
+    InvalidInput,
+    ListingNotFound,
+    ListingNotOpen,
+    BidNotFound,
+    EscrowNotFound,
+    InvalidEscrowState,
+    InsufficientFunds,
+    UnauthorizedParty,
+    PasskeySignatureRequired,
+}
+
+/// Marketplace listing attached directly to a Trana thread, post, or ce-drive/media CID.
+@derive(std.Json)
+pub struct MarketListing {
+    pub listing_id: str,
+    pub kind: ListingKind,
+    pub title: str,
+    pub description: str,
+    pub seller_account: str,
+    pub thread_id: str,
+    pub post_id: str,
+    pub asset_cid: str,
+    pub space: str,
+    pub network: str,
+    pub price_cents: u64,
+    pub currency: str,
+    pub external_payout: bool,
+    pub royalty_bps: u64,
+    pub open: bool,
+    pub created_at_s: u64,
+}
+
+/// Competitive bid placed by a micro-factory or GPU/compute provider with capability proof.
+@derive(std.Json)
+pub struct FactoryBid {
+    pub bid_id: str,
+    pub listing_id: str,
+    pub provider_account: str,
+    pub price_cents: u64,
+    pub turnaround_hours: u64,
+    pub capability_proof: str,
+    pub notes: str,
+    pub accepted: bool,
+    pub created_at_s: u64,
+}
+
+/// Capability-gated escrow contract enforcing delivery verification and Leif's passkey lock
+/// on all external money payouts.
+@derive(std.Json)
+pub struct EscrowContract {
+    pub escrow_id: str,
+    pub listing_id: str,
+    pub bid_id: str,
+    pub buyer_account: str,
+    pub provider_account: str,
+    pub amount_cents: u64,
+    pub currency: str,
+    pub external_payout: bool,
+    pub status: EscrowStatus,
+    pub delivery_cid: str,
+    pub delivery_notes: str,
+    pub verification_digest: str,
+    pub owner_passkey_signed: bool,
+    pub owner_passkey_id: str,
+    pub funded_at_s: u64,
+    pub delivered_at_s: u64,
+    pub released_at_s: u64,
+}
+
+/// Self-contained persistent state for Trana's in-thread social marketplace.
+@derive(std.Json)
+pub struct MarketplaceState {
+    pub listings: Vec<MarketListing>,
+    pub bids: Vec<FactoryBid>,
+    pub escrows: Vec<EscrowContract>,
+}
+
+pub fn empty_marketplace_state() -> MarketplaceState {
+    MarketplaceState {
+        listings: [],
+        bids: [],
+        escrows: [],
+    }
+}
+
+pub fn listing_kind_name(k: ListingKind) -> str {
+    match k {
+        .Tip => "Tip",
+        .Bounty => "Bounty",
+        .GpuRental => "GpuRental",
+        .HardwareRoyalty => "HardwareRoyalty",
+        .MicroFactoryBid => "MicroFactoryBid",
+        .DatasetAccess => "DatasetAccess",
+        .GameAsset => "GameAsset",
+    }
+}
+
+pub fn escrow_status_name(s: EscrowStatus) -> str {
+    match s {
+        .Open => "Open",
+        .Funded => "Funded",
+        .InProgress => "InProgress",
+        .Delivered => "Delivered",
+        .Verified => "Verified",
+        .Released => "Released",
+        .Disputed => "Disputed",
+        .Refunded => "Refunded",
+    }
+}
+
+pub fn market_err_name(e: MarketplaceError) -> str {
+    match e {
+        .MissingGrant => "MissingGrant",
+        .RevokedGrant => "RevokedGrant",
+        .ExpiredGrant => "ExpiredGrant",
+        .InsufficientRight => "InsufficientRight",
+        .ScopeDenied => "ScopeDenied",
+        .InvalidInput => "InvalidInput",
+        .ListingNotFound => "ListingNotFound",
+        .ListingNotOpen => "ListingNotOpen",
+        .BidNotFound => "BidNotFound",
+        .EscrowNotFound => "EscrowNotFound",
+        .InvalidEscrowState => "InvalidEscrowState",
+        .InsufficientFunds => "InsufficientFunds",
+        .UnauthorizedParty => "UnauthorizedParty",
+        .PasskeySignatureRequired => "PasskeySignatureRequired",
+    }
+}
+
+/// Defense-in-depth: real-world fiat currencies always trigger the external-payout passkey lock.
+pub fn is_external_fiat_currency(currency: str) -> bool {
+    let c = currency.trim()
+    c == "USD" || c == "EUR" || c == "KES" || c == "SEK" || c == "GBP" || c == "CNY" || c == "USDC"
+}
+
+fn map_trana_err_mkt(e: TranaError) -> MarketplaceError {
+    match e {
+        .MissingGrant => MarketplaceError.MissingGrant,
+        .RevokedGrant => MarketplaceError.RevokedGrant,
+        .ExpiredGrant => MarketplaceError.ExpiredGrant,
+        .InsufficientRight => MarketplaceError.InsufficientRight,
+        .EscalationDenied => MarketplaceError.InsufficientRight,
+        .ScopeDenied => MarketplaceError.ScopeDenied,
+        .NetworkNotTrusted => MarketplaceError.ScopeDenied,
+        .NotFound => MarketplaceError.ListingNotFound,
+        .AlreadyExists => MarketplaceError.InvalidInput,
+        .InvalidInput => MarketplaceError.InvalidInput,
+    }
+}
+
+fn auth_mkt(
+    trana_st: TranaState,
+    grant_opt: Option<CapGrant>,
+    required: Right,
+    space: str,
+    network: str,
+    now_s: u64,
+) -> CapGrant fails { MarketplaceError } {
+    authorize(trana_st, grant_opt, required, space, network, now_s) catch {
+        e => fail map_trana_err_mkt(e)
+    }
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    g.clone()
+}
+
+fn find_listing(mkt: MarketplaceState, listing_id: str) -> Option<MarketListing> {
+    for l in mkt.listings {
+        if l.listing_id == listing_id {
+            return .Some(l.clone())
+        }
+    }
+    .None
+}
+
+fn find_bid(mkt: MarketplaceState, bid_id: str) -> Option<FactoryBid> {
+    for b in mkt.bids {
+        if b.bid_id == bid_id {
+            return .Some(b.clone())
+        }
+    }
+    .None
+}
+
+fn find_escrow(mkt: MarketplaceState, escrow_id: str) -> Option<EscrowContract> {
+    for e in mkt.escrows {
+        if e.escrow_id == escrow_id {
+            return .Some(e.clone())
+        }
+    }
+    .None
+}
+
+/// Create a marketplace listing attached directly to a Trana thread, post, or content CID.
+pub fn create_listing(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    kind: ListingKind,
+    title: str,
+    description: str,
+    thread_id: str,
+    post_id: str,
+    asset_cid: str,
+    space: str,
+    price_cents: u64,
+    currency: str,
+    external_payout: bool,
+    royalty_bps: u64,
+    now_s: u64,
+) -> MarketListing fails { MarketplaceError } {
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, sp.clone(), trana_st.network_id.clone(), now_s)?
+
+    let clean_title = title.trim()
+    let clean_thread = thread_id.trim()
+    let clean_post = post_id.trim()
+    let clean_cid = asset_cid.trim()
+    let clean_cur = currency.trim()
+
+    // Must be attached to a Trana thread, post, or CID
+    if clean_title.is_empty() || clean_cur.is_empty() || price_cents == 0 || royalty_bps > 10000 {
+        fail .InvalidInput
+    }
+    if clean_thread.is_empty() && clean_post.is_empty() && clean_cid.is_empty() {
+        fail .InvalidInput
+    }
+
+    let is_ext = external_payout || is_external_fiat_currency(clean_cur.clone())
+    let idx = mkt.listings.len() + 1
+    let listing = MarketListing {
+        listing_id: "lst-$idx-$now_s",
+        kind: kind,
+        title: move clean_title,
+        description: description.trim(),
+        seller_account: g.subject.clone(),
+        thread_id: move clean_thread,
+        post_id: move clean_post,
+        asset_cid: move clean_cid,
+        space: move sp,
+        network: trana_st.network_id.clone(),
+        price_cents: price_cents,
+        currency: move clean_cur,
+        external_payout: is_ext,
+        royalty_bps: royalty_bps,
+        open: true,
+        created_at_s: now_s,
+    }
+    mkt.listings.push(listing.clone())
+    listing
+}
+
+/// Micro-factories and compute providers place competitive bids with price, turnaround,
+/// and verifiable capability proof.
+pub fn place_factory_bid(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    listing_id: str,
+    price_cents: u64,
+    turnaround_hours: u64,
+    capability_proof: str,
+    notes: str,
+    now_s: u64,
+) -> FactoryBid fails { MarketplaceError } {
+    let .Some(listing) = find_listing(mkt, listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ForemanBuild, listing.space.clone(), listing.network.clone(), now_s)?
+
+    if !listing.open {
+        fail .ListingNotOpen
+    }
+    if price_cents == 0 || turnaround_hours == 0 || capability_proof.trim().is_empty() {
+        fail .InvalidInput
+    }
+
+    let idx = mkt.bids.len() + 1
+    let bid = FactoryBid {
+        bid_id: "bid-$idx-$now_s",
+        listing_id: listing_id.clone(),
+        provider_account: g.subject.clone(),
+        price_cents: price_cents,
+        turnaround_hours: turnaround_hours,
+        capability_proof: capability_proof.trim(),
+        notes: notes.trim(),
+        accepted: false,
+        created_at_s: now_s,
+    }
+    mkt.bids.push(bid.clone())
+    bid
+}
+
+/// Fund an escrow contract for a listing (directly or by accepting a FactoryBid).
+pub fn fund_escrow(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    listing_id: str,
+    bid_id: str,
+    provider_account: str,
+    amount_cents: u64,
+    now_s: u64,
+) -> EscrowContract fails { MarketplaceError } {
+    let .Some(listing) = find_listing(mkt, listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, listing.space.clone(), listing.network.clone(), now_s)?
+
+    if !listing.open {
+        fail .ListingNotOpen
+    }
+
+    let resolved_provider = provider_account.trim()
+    let required_amount = listing.price_cents
+    let clean_bid_id = bid_id.trim()
+
+    if !clean_bid_id.is_empty() {
+        let .Some(bid) = find_bid(mkt, clean_bid_id.clone()) else {
+            fail .BidNotFound
+        }
+        if bid.listing_id != listing_id {
+            fail .InvalidInput
+        }
+        resolved_provider = bid.provider_account.clone()
+        required_amount = bid.price_cents
+    } else if resolved_provider.is_empty() {
+        resolved_provider = listing.seller_account.clone()
+    }
+
+    if resolved_provider.is_empty() {
+        fail .InvalidInput
+    }
+    if amount_cents < required_amount {
+        fail .InsufficientFunds
+    }
+
+    // Mark selected bid as accepted
+    if !clean_bid_id.is_empty() {
+        for b in mut mkt.bids {
+            if b.bid_id == clean_bid_id {
+                b.accepted = true
+                break
+            }
+        }
+    }
+
+    let is_ext = listing.external_payout || is_external_fiat_currency(listing.currency.clone())
+    let idx = mkt.escrows.len() + 1
+    let escrow = EscrowContract {
+        escrow_id: "esc-$idx-$now_s",
+        listing_id: listing_id.clone(),
+        bid_id: move clean_bid_id,
+        buyer_account: g.subject.clone(),
+        provider_account: move resolved_provider,
+        amount_cents: amount_cents,
+        currency: listing.currency.clone(),
+        external_payout: is_ext,
+        status: EscrowStatus.Funded,
+        delivery_cid: "",
+        delivery_notes: "",
+        verification_digest: "",
+        owner_passkey_signed: false,
+        owner_passkey_id: "",
+        funded_at_s: now_s,
+        delivered_at_s: 0,
+        released_at_s: 0,
+    }
+    mkt.escrows.push(escrow.clone())
+    escrow
+}
+
+/// Optional transition: provider marks funded escrow as InProgress.
+pub fn mark_escrow_in_progress(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    escrow_id: str,
+    now_s: u64,
+) -> EscrowContract fails { MarketplaceError } {
+    let .Some(esc) = find_escrow(mkt, escrow_id.clone()) else {
+        fail .EscrowNotFound
+    }
+    let .Some(listing) = find_listing(mkt, esc.listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, listing.space.clone(), listing.network.clone(), now_s)?
+    if g.subject != esc.provider_account && !grant_has_right(g, Right.Admin) {
+        fail .UnauthorizedParty
+    }
+    if esc.status != EscrowStatus.Funded {
+        fail .InvalidEscrowState
+    }
+
+    let updated = esc.clone()
+    updated.status = EscrowStatus.InProgress
+    for e in mut mkt.escrows {
+        if e.escrow_id == escrow_id {
+            e.status = EscrowStatus.InProgress
+            break
+        }
+    }
+    updated
+}
+
+/// Provider submits delivery proof CID (artifact, manufactured part QA, GPU receipt, dataset).
+pub fn submit_delivery(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    escrow_id: str,
+    delivery_cid: str,
+    delivery_notes: str,
+    now_s: u64,
+) -> EscrowContract fails { MarketplaceError } {
+    let .Some(esc) = find_escrow(mkt, escrow_id.clone()) else {
+        fail .EscrowNotFound
+    }
+    let .Some(listing) = find_listing(mkt, esc.listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, listing.space.clone(), listing.network.clone(), now_s)?
+
+    if g.subject != esc.provider_account && !grant_has_right(g, Right.Admin) {
+        fail .UnauthorizedParty
+    }
+    if esc.status != EscrowStatus.Funded && esc.status != EscrowStatus.InProgress {
+        fail .InvalidEscrowState
+    }
+    let clean_cid = delivery_cid.trim()
+    if clean_cid.is_empty() {
+        fail .InvalidInput
+    }
+    let clean_notes = delivery_notes.trim()
+
+    let updated = esc.clone()
+    updated.status = EscrowStatus.Delivered
+    updated.delivery_cid = clean_cid.clone()
+    updated.delivery_notes = clean_notes.clone()
+    updated.delivered_at_s = now_s
+
+    for e in mut mkt.escrows {
+        if e.escrow_id == escrow_id {
+            e.status = EscrowStatus.Delivered
+            e.delivery_cid = move clean_cid
+            e.delivery_notes = move clean_notes
+            e.delivered_at_s = now_s
+            break
+        }
+    }
+    updated
+}
+
+/// Buyer or provider opens a dispute on a funded/in-progress/delivered escrow.
+pub fn dispute_escrow(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    escrow_id: str,
+    reason: str,
+    now_s: u64,
+) -> EscrowContract fails { MarketplaceError } {
+    let .Some(esc) = find_escrow(mkt, escrow_id.clone()) else {
+        fail .EscrowNotFound
+    }
+    let .Some(listing) = find_listing(mkt, esc.listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, listing.space.clone(), listing.network.clone(), now_s)?
+    let is_party = g.subject == esc.buyer_account || g.subject == esc.provider_account || grant_has_right(g, Right.Admin)
+    if !is_party {
+        fail .UnauthorizedParty
+    }
+    if esc.status == EscrowStatus.Released || esc.status == EscrowStatus.Refunded {
+        fail .InvalidEscrowState
+    }
+    if reason.trim().is_empty() {
+        fail .InvalidInput
+    }
+
+    let updated = esc.clone()
+    updated.status = EscrowStatus.Disputed
+    updated.delivery_notes = reason.trim()
+    for e in mut mkt.escrows {
+        if e.escrow_id == escrow_id {
+            e.status = EscrowStatus.Disputed
+            e.delivery_notes = reason.trim()
+            break
+        }
+    }
+    updated
+}
+
+/// Verify delivered work and release escrow funds.
+/// STRICTLY HONORS LEIF'S MONEY-PAYOUT PASSKEY LOCK:
+/// Releasing ANY external money payout (external_payout == true or fiat currency) requires
+/// explicit `owner_passkey_signed: true` and a non-empty `owner_passkey_id`; otherwise fails closed
+/// with `MarketplaceError.PasskeySignatureRequired` without mutating escrow status.
+pub fn verify_and_release_escrow(
+    trana_st: TranaState,
+    mut mkt: MarketplaceState,
+    grant_opt: Option<CapGrant>,
+    escrow_id: str,
+    owner_passkey_signed: bool,
+    owner_passkey_id: str,
+    now_s: u64,
+) -> EscrowContract fails { MarketplaceError } {
+    let .Some(esc) = find_escrow(mkt, escrow_id.clone()) else {
+        fail .EscrowNotFound
+    }
+    let .Some(listing) = find_listing(mkt, esc.listing_id.clone()) else {
+        fail .ListingNotFound
+    }
+    let g = auth_mkt(trana_st, grant_opt, Right.ChatPost, listing.space.clone(), listing.network.clone(), now_s)?
+
+    if g.subject != esc.buyer_account && !grant_has_right(g, Right.Admin) {
+        fail .UnauthorizedParty
+    }
+    if esc.status != EscrowStatus.Delivered && esc.status != EscrowStatus.Verified {
+        fail .InvalidEscrowState
+    }
+
+    let clean_pk_id = owner_passkey_id.trim()
+    let requires_passkey = esc.external_payout || is_external_fiat_currency(esc.currency.clone())
+    if requires_passkey {
+        if !owner_passkey_signed || clean_pk_id.is_empty() {
+            fail .PasskeySignatureRequired
+        }
+    }
+
+    let lid = esc.listing_id.clone()
+    let buyer = esc.buyer_account.clone()
+    let prov = esc.provider_account.clone()
+    let amt = esc.amount_cents
+    let cur = esc.currency.clone()
+    let dcid = esc.delivery_cid.clone()
+    let pk_flag = if owner_passkey_signed { "signed" } else { "internal" }
+    let digest = blake3_hex("trana:escrow:release:v1|$escrow_id|$lid|$buyer|$prov|$amt|$cur|$dcid|$pk_flag|$clean_pk_id")
+
+    let updated = esc.clone()
+    updated.status = EscrowStatus.Released
+    updated.owner_passkey_signed = owner_passkey_signed
+    updated.owner_passkey_id = clean_pk_id.clone()
+    updated.verification_digest = digest.clone()
+    updated.released_at_s = now_s
+
+    for e in mut mkt.escrows {
+        if e.escrow_id == escrow_id {
+            e.status = EscrowStatus.Released
+            e.owner_passkey_signed = owner_passkey_signed
+            e.owner_passkey_id = move clean_pk_id
+            e.verification_digest = move digest
+            e.released_at_s = now_s
+            break
+        }
+    }
+    updated
+}

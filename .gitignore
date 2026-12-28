@@ -1,0 +1,5 @@
+.blood/
+bin/
+data/
+*.bak
+.DS_Store

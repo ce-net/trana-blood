@@ -1,0 +1,857 @@
+namespace trana
+
+/// Kind of content-addressed rich object stored and shared across Trana nodes.
+@derive(Copy, Eq, std.Json)
+pub enum ObjectKind {
+    CeDoc,
+    Cad3DScene,
+    RunnableCell,
+    Dataset,
+    VideoAsset,
+    ShortAsset,
+    LiveManifest,
+}
+
+/// Content-addressed rich object with immutable BLAKE3 CID and optional DAG parent links.
+@derive(std.Json)
+pub struct RichObject {
+    pub cid: str,
+    pub kind: ObjectKind,
+    pub title: str,
+    pub mime_type: str,
+    pub author: str,
+    pub space: str,
+    pub network: str,
+    pub body: str,
+    pub byte_len: u64,
+    pub tags: Vec<str>,
+    pub parent_cids: Vec<str>,
+    pub created_at_s: u64,
+}
+
+/// Content-addressed object store (idempotent by CID, verifiable on every read/import).
+@derive(std.Json)
+pub struct CidStore {
+    pub node_id: str,
+    pub network_id: str,
+    pub objects: Vec<RichObject>,
+}
+
+/// Open-source pluggable feed ranker strategies — transparent, auditable, user-selectable.
+@derive(Copy, Eq, std.Json)
+pub enum RankerKind {
+    Chronological,
+    CommunityVoted,
+    LearnMastery,
+    TopicCurated,
+    KindlyResearch,
+}
+
+/// Normalized feed candidate evaluated by any pluggable RankerKind.
+@derive(std.Json)
+pub struct FeedCandidate {
+    pub item_id: str,
+    pub cid: str,
+    pub title: str,
+    pub creator: str,
+    pub space: str,
+    pub network: str,
+    pub object_kind: ObjectKind,
+    pub tags: Vec<str>,
+    pub created_at_s: u64,
+    pub likes: u64,
+    pub views: u64,
+    pub reply_count: u64,
+    pub creator_trust: u64,
+    pub learn_mastery_level: u64,
+    pub citation_count: u64,
+    pub is_kindly_verified: bool,
+}
+
+/// Caller context supplied to pluggable feed rankers.
+@derive(std.Json)
+pub struct RankerContext {
+    pub now_s: u64,
+    pub preferred_space: str,
+    pub focus_topics: Vec<str>,
+    pub learner_level: u64,
+}
+
+/// Ranked feed entry with explicit numeric score and human-readable explanation.
+@derive(std.Json)
+pub struct RankedEntry {
+    pub item_id: str,
+    pub cid: str,
+    pub ranker: RankerKind,
+    pub score: u64,
+    pub reason: str,
+    pub created_at_s: u64,
+}
+
+/// Typed P2P gossip event kinds replicated across peered Trana networks.
+@derive(Copy, Eq, std.Json)
+pub enum GossipEventKind {
+    RichObjectPut,
+    MediaPublished,
+    MessagePosted,
+    LearnCardPublished,
+    TrustVouched,
+    GrantRevoked,
+}
+
+/// Immutable append-only gossip log event with both origin coordinates and local cursor.
+@derive(std.Json)
+pub struct GossipEvent {
+    pub event_id: str,
+    pub origin_node: str,
+    pub origin_network: str,
+    pub origin_seq: u64,
+    pub local_seq: u64,
+    pub kind: GossipEventKind,
+    pub space: str,
+    pub payload_cid: str,
+    pub payload_json: str,
+    pub created_at_s: u64,
+}
+
+/// Monotonic replication cursor tracked per remote peer node.
+@derive(std.Json)
+pub struct PeerCursor {
+    pub peer_node_id: str,
+    pub peer_network_id: str,
+    pub last_seen_seq: u64,
+    pub last_sync_s: u64,
+    pub applied_count: u64,
+}
+
+/// Cursor-paginated delta exchanged during P2P push/pull gossip replay.
+@derive(std.Json)
+pub struct GossipDelta {
+    pub from_node: str,
+    pub from_network: str,
+    pub since_cursor: u64,
+    pub next_cursor: u64,
+    pub has_more: bool,
+    pub events: Vec<GossipEvent>,
+}
+
+/// Result summary returned after applying a remote GossipDelta.
+@derive(std.Json)
+pub struct GossipApplyResp {
+    pub ok: bool,
+    pub from_node: str,
+    pub applied: u64,
+    pub skipped_duplicates: u64,
+    pub rejected_invalid: u64,
+    pub new_peer_cursor: u64,
+    pub local_head_cursor: u64,
+}
+
+/// Node-local cursor-based P2P gossip log replacing centralized polling.
+@derive(std.Json)
+pub struct GossipLog {
+    pub node_id: str,
+    pub network_id: str,
+    pub head_cursor: u64,
+    pub origin_seq: u64,
+    pub events: Vec<GossipEvent>,
+    pub seen_event_ids: Vec<str>,
+    pub peer_cursors: Vec<PeerCursor>,
+}
+
+// -----------------------------------------------------------------------------
+// Pure Blood Content-Addressing (BLAKE3 -> cid:trana-<64-hex>)
+// -----------------------------------------------------------------------------
+
+pub fn object_kind_tag(kind: ObjectKind) -> str {
+    match kind {
+        .CeDoc => "cedoc",
+        .Cad3DScene => "cad3d",
+        .RunnableCell => "cell",
+        .Dataset => "dataset",
+        .VideoAsset => "video",
+        .ShortAsset => "short",
+        .LiveManifest => "live",
+    }
+}
+
+pub fn default_mime_for_kind(kind: ObjectKind) -> str {
+    match kind {
+        .CeDoc => "application/vnd.ce.doc+markdown",
+        .Cad3DScene => "model/gltf+json",
+        .RunnableCell => "application/vnd.ce.cell+blood",
+        .Dataset => "application/vnd.ce.dataset+json",
+        .VideoAsset => "video/mp4",
+        .ShortAsset => "video/mp4",
+        .LiveManifest => "application/vnd.apple.mpegurl",
+    }
+}
+
+priv fn hex_nibble(n: u8) -> str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+priv fn bytes32_to_hex(digest: [u8; 32]) -> str {
+    let out = ""
+    for i in 0..32 {
+        let b: u8 = digest[i]
+        let hi: u8 = b / 16
+        let lo: u8 = b % 16
+        out.push(hex_nibble(hi))
+        out.push(hex_nibble(lo))
+    }
+    out
+}
+
+/// Pure Blood deterministic content-addressing hash (domain-separated BLAKE3-256).
+/// Produces `cid:trana-<64-hex>` covering both `ObjectKind` and exact UTF-8 `body`.
+pub fn compute_cid(kind: ObjectKind, body: str) -> str {
+    let h = std.hash.Blake3.derive_key("trana.cid.v1")
+    let tag_bytes = std.bytes.of_str(object_kind_tag(kind))
+    h.update(tag_bytes)
+    let len_header = ":${body.len()}:"
+    let header_bytes = std.bytes.of_str(len_header)
+    h.update(header_bytes)
+    let body_bytes = std.bytes.of_str(body)
+    h.update(body_bytes)
+    let digest = h.finish()
+    let hex = bytes32_to_hex(digest)
+    "cid:trana-$hex"
+}
+
+pub fn new_cid_store(node_id: str, network_id: str) -> CidStore {
+    CidStore {
+        node_id: node_id.clone(),
+        network_id: network_id.clone(),
+        objects: [],
+    }
+}
+
+pub fn find_rich_object(store: CidStore, cid: str) -> Option<RichObject> {
+    for obj in store.objects {
+        if obj.cid == cid {
+            return .Some(obj.clone())
+        }
+    }
+    .None
+}
+
+/// Cryptographic content integrity check: recomputes CID over `(obj.kind, obj.body)`
+/// and verifies byte length + exact CID digest match. Fails on any 1-byte tamper.
+pub fn verify_rich_object(obj: RichObject) -> bool {
+    if obj.cid.is_empty() || obj.body.is_empty() {
+        return false
+    }
+    if obj.byte_len != obj.body.len() {
+        return false
+    }
+    compute_cid(obj.kind, obj.body) == obj.cid
+}
+
+/// Store a content-addressed RichObject into CidStore (idempotent by CID).
+pub fn put_rich_object(
+    mut store: CidStore,
+    kind: ObjectKind,
+    title: str,
+    mime_type: str,
+    author: str,
+    space: str,
+    network: str,
+    body: str,
+    move tags: Vec<str>,
+    move parent_cids: Vec<str>,
+    created_at_s: u64,
+) -> RichObject fails { TranaError } {
+    if title.trim().is_empty() || body.is_empty() {
+        fail .InvalidInput
+    }
+    let cid = compute_cid(kind, body)
+    let existing = find_rich_object(store, cid)
+    if existing is .Some(found) {
+        return found
+    }
+    let resolved_mime = if mime_type.trim().is_empty() {
+        default_mime_for_kind(kind)
+    } else {
+        mime_type.trim()
+    }
+    let resolved_space = if space.trim().is_empty() { "global" } else { space.trim() }
+    let resolved_net = if network.trim().is_empty() { store.network_id.clone() } else { network.trim() }
+    let obj = RichObject {
+        cid: move cid,
+        kind: kind,
+        title: title.trim(),
+        mime_type: move resolved_mime,
+        author: author.clone(),
+        space: move resolved_space,
+        network: move resolved_net,
+        byte_len: body.len(),
+        body: body.clone(),
+        tags: move tags,
+        parent_cids: move parent_cids,
+        created_at_s: created_at_s,
+    }
+    store.objects.push(obj.clone())
+    obj
+}
+
+/// Capability-gated RichObject put enforcing fail-closed `Right.MediaPublish`.
+pub fn put_rich_object_authorized(
+    st: TranaState,
+    mut store: CidStore,
+    grant_opt: Option<CapGrant>,
+    kind: ObjectKind,
+    title: str,
+    mime_type: str,
+    space: str,
+    body: str,
+    move tags: Vec<str>,
+    move parent_cids: Vec<str>,
+    now_s: u64,
+) -> RichObject fails { TranaError } {
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    authorize(st, grant_opt, Right.MediaPublish, sp, st.network_id, now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    put_rich_object(
+        mut store,
+        kind,
+        title,
+        mime_type,
+        g.subject,
+        sp,
+        st.network_id,
+        body,
+        move tags,
+        move parent_cids,
+        now_s,
+    )?
+}
+
+/// Import a replicated RichObject from a peer only if its CID verifies cleanly.
+/// Returns `true` if newly stored, `false` if already present, or fails `.InvalidInput` if tampered.
+pub fn import_verified_rich_object(mut store: CidStore, obj: RichObject) -> bool fails { TranaError } {
+    if !verify_rich_object(obj) {
+        fail .InvalidInput
+    }
+    if find_rich_object(store, obj.cid).is_some() {
+        return false
+    }
+    store.objects.push(obj.clone())
+    true
+}
+
+// -----------------------------------------------------------------------------
+// Pluggable Open-Source Feed Rankers
+// -----------------------------------------------------------------------------
+
+pub fn ranker_name(ranker: RankerKind) -> str {
+    match ranker {
+        .Chronological => "chronological",
+        .CommunityVoted => "community-voted",
+        .LearnMastery => "learn-mastery",
+        .TopicCurated => "topic-curated",
+        .KindlyResearch => "kindly-research",
+    }
+}
+
+priv fn str_lt(a: str, b: str) -> bool {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba != bb {
+            return ba < bb
+        }
+    }
+    a.len() < b.len()
+}
+
+priv fn abs_diff_u64(a: u64, b: u64) -> u64 {
+    if a >= b { a - b } else { b - a }
+}
+
+priv fn count_matching_topics(tags: Vec<str>, focus_topics: Vec<str>) -> u64 {
+    let matches: u64 = 0
+    for topic in focus_topics {
+        if !topic.is_empty() && vec_has_str(tags, topic) {
+            matches += 1
+        }
+    }
+    matches
+}
+
+priv fn recency_bonus(created_at_s: u64, now_s: u64) -> u64 {
+    if now_s <= created_at_s {
+        return 120
+    }
+    let age_h = (now_s - created_at_s) / 3600
+    if age_h >= 120 {
+        0
+    } else {
+        120 - age_h
+    }
+}
+
+/// Convert an existing Trana MediaItem into a FeedCandidate for pluggable ranking.
+pub fn media_item_to_candidate(m: MediaItem, creator_trust: u64) -> FeedCandidate {
+    let okind = match m.kind {
+        .LongVideo => ObjectKind.VideoAsset,
+        .ShortClip => ObjectKind.ShortAsset,
+        .LiveStream => ObjectKind.LiveManifest,
+        .KnowledgeCard => ObjectKind.CeDoc,
+        .GameDemo => ObjectKind.Cad3DScene,
+    }
+    let mastery: u64 = match m.kind {
+        .KnowledgeCard => 75,
+        .LongVideo => 40,
+        .GameDemo => 55,
+        .LiveStream => 25,
+        .ShortClip => 15,
+    }
+    FeedCandidate {
+        item_id: m.media_id.clone(),
+        cid: m.cid.clone(),
+        title: m.title.clone(),
+        creator: m.creator.clone(),
+        space: m.space.clone(),
+        network: m.network.clone(),
+        object_kind: okind,
+        tags: m.tags.clone(),
+        created_at_s: m.created_at_s,
+        likes: m.likes,
+        views: m.views,
+        reply_count: m.chapters.len(),
+        creator_trust: creator_trust,
+        learn_mastery_level: mastery,
+        citation_count: m.chapters.len(),
+        is_kindly_verified: m.creator == "acct:kindly",
+    }
+}
+
+/// Convert a RichObject into a FeedCandidate for pluggable ranking.
+pub fn rich_object_to_candidate(
+    obj: RichObject,
+    likes: u64,
+    views: u64,
+    reply_count: u64,
+    creator_trust: u64,
+    learn_mastery_level: u64,
+    is_kindly_verified: bool,
+) -> FeedCandidate {
+    FeedCandidate {
+        item_id: obj.cid.clone(),
+        cid: obj.cid.clone(),
+        title: obj.title.clone(),
+        creator: obj.author.clone(),
+        space: obj.space.clone(),
+        network: obj.network.clone(),
+        object_kind: obj.kind,
+        tags: obj.tags.clone(),
+        created_at_s: obj.created_at_s,
+        likes: likes,
+        views: views,
+        reply_count: reply_count,
+        creator_trust: creator_trust,
+        learn_mastery_level: learn_mastery_level,
+        citation_count: obj.parent_cids.len(),
+        is_kindly_verified: is_kindly_verified,
+    }
+}
+
+/// Compute a transparent, deterministic score for one candidate under the chosen ranker.
+pub fn score_feed_candidate(
+    ranker: RankerKind,
+    item: FeedCandidate,
+    ctx: RankerContext,
+) -> RankedEntry {
+    match ranker {
+        .Chronological => RankedEntry {
+            item_id: item.item_id.clone(),
+            cid: item.cid.clone(),
+            ranker: ranker,
+            score: item.created_at_s,
+            reason: "pure-chronological:ts=${item.created_at_s}",
+            created_at_s: item.created_at_s,
+        },
+        .CommunityVoted => {
+            let fresh = recency_bonus(item.created_at_s, ctx.now_s)
+            let score = (item.likes * 12) + (item.reply_count * 8) + (item.creator_trust * 3) + (item.views / 10) + fresh
+            RankedEntry {
+                item_id: item.item_id.clone(),
+                cid: item.cid.clone(),
+                ranker: ranker,
+                score: score,
+                reason: "community:likes=${item.likes},replies=${item.reply_count},trust=${item.creator_trust}",
+                created_at_s: item.created_at_s,
+            }
+        },
+        .LearnMastery => {
+            let kind_bonus: u64 = match item.object_kind {
+                .CeDoc => 180,
+                .RunnableCell => 160,
+                .Cad3DScene => 120,
+                .Dataset => 100,
+                .VideoAsset => 70,
+                .LiveManifest => 40,
+                .ShortAsset => 10,
+            }
+            let level_gap = abs_diff_u64(item.learn_mastery_level, ctx.learner_level)
+            let fit_bonus: u64 = if level_gap >= 100 { 0 } else { (100 - level_gap) * 4 }
+            let learn_space_bonus: u64 = if item.space == "learn" { 150 } else { 0 }
+            let score = (item.learn_mastery_level * 10) + kind_bonus + fit_bonus + learn_space_bonus + item.creator_trust
+            RankedEntry {
+                item_id: item.item_id.clone(),
+                cid: item.cid.clone(),
+                ranker: ranker,
+                score: score,
+                reason: "learn-mastery:level=${item.learn_mastery_level},fit=${fit_bonus}",
+                created_at_s: item.created_at_s,
+            }
+        },
+        .TopicCurated => {
+            let topic_hits = count_matching_topics(item.tags, ctx.focus_topics)
+            let space_bonus: u64 = if !ctx.preferred_space.is_empty() && item.space == ctx.preferred_space { 400 } else { 0 }
+            let fresh = recency_bonus(item.created_at_s, ctx.now_s)
+            let score = (topic_hits * 600) + space_bonus + (item.likes * 2) + fresh
+            RankedEntry {
+                item_id: item.item_id.clone(),
+                cid: item.cid.clone(),
+                ranker: ranker,
+                score: score,
+                reason: "topic-curated:hits=${topic_hits},space_match=${space_bonus}",
+                created_at_s: item.created_at_s,
+            }
+        },
+        .KindlyResearch => {
+            let kindly_bonus: u64 = if item.is_kindly_verified { 500 } else { 0 }
+            let kind_bonus: u64 = match item.object_kind {
+                .Dataset => 240,
+                .CeDoc => 220,
+                .RunnableCell => 200,
+                .Cad3DScene => 150,
+                .VideoAsset => 90,
+                .LiveManifest => 30,
+                .ShortAsset => 5,
+            }
+            let score = (item.citation_count * 180) + kindly_bonus + kind_bonus + (item.creator_trust * 4) + (item.reply_count * 5)
+            RankedEntry {
+                item_id: item.item_id.clone(),
+                cid: item.cid.clone(),
+                ranker: ranker,
+                score: score,
+                reason: "kindly-research:citations=${item.citation_count},verified=${item.is_kindly_verified}",
+                created_at_s: item.created_at_s,
+            }
+        },
+    }
+}
+
+priv fn entry_outranks(a: RankedEntry, b: RankedEntry) -> bool {
+    if a.score != b.score {
+        return a.score > b.score
+    }
+    if a.created_at_s != b.created_at_s {
+        return a.created_at_s > b.created_at_s
+    }
+    str_lt(a.item_id, b.item_id)
+}
+
+/// Deterministically rank feed items using any open-source pluggable RankerKind.
+/// Total order: score DESC, created_at_s DESC, item_id ASC.
+pub fn rank_feed_items(
+    ranker: RankerKind,
+    items: Vec<FeedCandidate>,
+    ctx: RankerContext,
+) -> Vec<RankedEntry> {
+    let scored: Vec<RankedEntry> = []
+    for item in items {
+        scored.push(score_feed_candidate(ranker, item, ctx))
+    }
+    let n = scored.len()
+    let used: Vec<bool> = []
+    for _ in 0..n {
+        used.push(false)
+    }
+    let out: Vec<RankedEntry> = []
+    for _ in 0..n {
+        let best_opt: Option<u64> = .None
+        for i in 0..n {
+            if !used[i] {
+                if best_opt is .Some(bi) {
+                    if entry_outranks(scored[i], scored[bi]) {
+                        best_opt = .Some(i)
+                    }
+                } else {
+                    best_opt = .Some(i)
+                }
+            }
+        }
+        if best_opt is .Some(winner) {
+            used[winner] = true
+            out.push(scored[winner].clone())
+        }
+    }
+    out
+}
+
+// -----------------------------------------------------------------------------
+// Cursor-Based P2P Gossip & Push/Pull Replication (Replaces D1 Polling)
+// -----------------------------------------------------------------------------
+
+pub fn gossip_kind_tag(kind: GossipEventKind) -> str {
+    match kind {
+        .RichObjectPut => "rich_object_put",
+        .MediaPublished => "media_published",
+        .MessagePosted => "message_posted",
+        .LearnCardPublished => "learn_card_published",
+        .TrustVouched => "trust_vouched",
+        .GrantRevoked => "grant_revoked",
+    }
+}
+
+pub fn new_gossip_log(node_id: str, network_id: str) -> GossipLog {
+    GossipLog {
+        node_id: node_id.clone(),
+        network_id: network_id.clone(),
+        head_cursor: 0,
+        origin_seq: 0,
+        events: [],
+        seen_event_ids: [],
+        peer_cursors: [],
+    }
+}
+
+pub fn has_seen_event(log: GossipLog, event_id: str) -> bool {
+    vec_has_str(log.seen_event_ids, event_id)
+}
+
+pub fn get_peer_cursor(log: GossipLog, peer_node_id: str) -> u64 {
+    for pc in log.peer_cursors {
+        if pc.peer_node_id == peer_node_id {
+            return pc.last_seen_seq
+        }
+    }
+    0
+}
+
+priv fn compute_gossip_event_id(
+    origin_node: str,
+    origin_network: str,
+    origin_seq: u64,
+    kind: GossipEventKind,
+    payload_cid: str,
+) -> str {
+    let h = std.hash.Blake3.derive_key("trana.gossip.event.v1")
+    let raw = "$origin_node|$origin_network|$origin_seq|${gossip_kind_tag(kind)}|$payload_cid"
+    let raw_bytes = std.bytes.of_str(raw)
+    h.update(raw_bytes)
+    let digest = h.finish()
+    let hex = bytes32_to_hex(digest)
+    "evt:$origin_node:$origin_seq:$hex"
+}
+
+/// Append a locally authored event into this node's append-only GossipLog.
+pub fn append_gossip_event(
+    mut log: GossipLog,
+    kind: GossipEventKind,
+    space: str,
+    payload_cid: str,
+    payload_json: str,
+    now_s: u64,
+) -> GossipEvent fails { TranaError } {
+    if payload_cid.trim().is_empty() || payload_json.trim().is_empty() {
+        fail .InvalidInput
+    }
+    log.origin_seq += 1
+    log.head_cursor += 1
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    let eid = compute_gossip_event_id(
+        log.node_id,
+        log.network_id,
+        log.origin_seq,
+        kind,
+        payload_cid.trim(),
+    )
+    let ev = GossipEvent {
+        event_id: eid.clone(),
+        origin_node: log.node_id.clone(),
+        origin_network: log.network_id.clone(),
+        origin_seq: log.origin_seq,
+        local_seq: log.head_cursor,
+        kind: kind,
+        space: move sp,
+        payload_cid: payload_cid.trim(),
+        payload_json: payload_json.clone(),
+        created_at_s: now_s,
+    }
+    log.seen_event_ids.push(move eid)
+    log.events.push(ev.clone())
+    ev
+}
+
+/// Pull a cursor-bounded delta of all events with `local_seq > since_cursor`.
+/// Pass `limit == 0` to pull all remaining events in one batch.
+pub fn pull_since_cursor(
+    log: GossipLog,
+    since_cursor: u64,
+    limit: u64,
+) -> GossipDelta {
+    let batch: Vec<GossipEvent> = []
+    let next_cursor: u64 = since_cursor
+    let has_more: bool = false
+    for ev in log.events {
+        if ev.local_seq > since_cursor {
+            if limit > 0 && batch.len() >= limit {
+                has_more = true
+            } else {
+                if ev.local_seq > next_cursor {
+                    next_cursor = ev.local_seq
+                }
+                batch.push(ev.clone())
+            }
+        }
+    }
+    GossipDelta {
+        from_node: log.node_id.clone(),
+        from_network: log.network_id.clone(),
+        since_cursor: since_cursor,
+        next_cursor: next_cursor,
+        has_more: has_more,
+        events: move batch,
+    }
+}
+
+priv fn upsert_peer_cursor(
+    mut log: GossipLog,
+    peer_node_id: str,
+    peer_network_id: str,
+    candidate_seq: u64,
+    newly_applied: u64,
+    now_s: u64,
+) -> u64 {
+    let n = log.peer_cursors.len()
+    for i in 0..n {
+        if log.peer_cursors[i].peer_node_id == peer_node_id {
+            let cur = log.peer_cursors[i].clone()
+            let updated_seq = if candidate_seq > cur.last_seen_seq {
+                candidate_seq
+            } else {
+                cur.last_seen_seq
+            }
+            log.peer_cursors[i] = PeerCursor {
+                peer_node_id: cur.peer_node_id,
+                peer_network_id: if peer_network_id.is_empty() { cur.peer_network_id } else { peer_network_id.clone() },
+                last_seen_seq: updated_seq,
+                last_sync_s: now_s,
+                applied_count: cur.applied_count + newly_applied,
+            }
+            return updated_seq
+        }
+    }
+    log.peer_cursors.push(PeerCursor {
+        peer_node_id: peer_node_id.clone(),
+        peer_network_id: peer_network_id.clone(),
+        last_seen_seq: candidate_seq,
+        last_sync_s: now_s,
+        applied_count: newly_applied,
+    })
+    candidate_seq
+}
+
+/// Idempotently apply a pushed or pulled GossipDelta from any peered node.
+/// Deduplicates by `event_id` (safe across out-of-order delivery, retries, and mesh cycles)
+/// and advances the peer's cursor monotonically without ever rolling back.
+pub fn apply_gossip_delta(
+    mut log: GossipLog,
+    delta: GossipDelta,
+    now_s: u64,
+) -> GossipApplyResp fails { TranaError } {
+    if delta.from_node.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let applied: u64 = 0
+    let skipped: u64 = 0
+    let rejected: u64 = 0
+    let max_ev_seq: u64 = delta.next_cursor
+
+    for ev in delta.events {
+        if ev.event_id.trim().is_empty() || ev.origin_node.trim().is_empty() || ev.payload_cid.trim().is_empty() || ev.payload_json.trim().is_empty() {
+            rejected += 1
+        } else if has_seen_event(log, ev.event_id) {
+            skipped += 1
+            if ev.local_seq > max_ev_seq {
+                max_ev_seq = ev.local_seq
+            }
+        } else {
+            log.head_cursor += 1
+            if ev.local_seq > max_ev_seq {
+                max_ev_seq = ev.local_seq
+            }
+            let stored = GossipEvent {
+                event_id: ev.event_id.clone(),
+                origin_node: ev.origin_node.clone(),
+                origin_network: ev.origin_network.clone(),
+                origin_seq: ev.origin_seq,
+                local_seq: log.head_cursor,
+                kind: ev.kind,
+                space: ev.space.clone(),
+                payload_cid: ev.payload_cid.clone(),
+                payload_json: ev.payload_json.clone(),
+                created_at_s: ev.created_at_s,
+            }
+            log.seen_event_ids.push(ev.event_id.clone())
+            log.events.push(move stored)
+            applied += 1
+        }
+    }
+
+    let new_cursor = upsert_peer_cursor(
+        mut log,
+        delta.from_node,
+        delta.from_network,
+        max_ev_seq,
+        applied,
+        now_s,
+    )
+
+    GossipApplyResp {
+        ok: true,
+        from_node: delta.from_node.clone(),
+        applied: applied,
+        skipped_duplicates: skipped,
+        rejected_invalid: rejected,
+        new_peer_cursor: new_cursor,
+        local_head_cursor: log.head_cursor,
+    }
+}
+
+/// Capability-gated gossip delta ingestion enforcing `Right.FederateSync`.
+pub fn apply_gossip_delta_authorized(
+    st: TranaState,
+    mut log: GossipLog,
+    grant_opt: Option<CapGrant>,
+    delta: GossipDelta,
+    now_s: u64,
+) -> GossipApplyResp fails { TranaError } {
+    authorize(st, grant_opt, Right.FederateSync, "", delta.from_network, now_s)?
+    apply_gossip_delta(mut log, delta, now_s)?
+}

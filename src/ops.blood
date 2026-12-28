@@ -1,0 +1,967 @@
+namespace trana
+
+pub fn empty_state(node_id: str, network_id: str) -> TranaState {
+    TranaState {
+        node_id: node_id.clone(),
+        network_id: network_id.clone(),
+        version: "1.0.0",
+        grants: [],
+        revoked_grant_ids: [],
+        vouches: [],
+        accounts: [],
+        rooms: [],
+        messages: [],
+        media: [],
+        learn_cards: [],
+        learn_progress: [],
+        mentor_turns: [],
+        dreams: [],
+        networks: [],
+    }
+}
+
+pub fn make_root_grant(network_id: str, now_s: u64) -> CapGrant {
+    CapGrant {
+        grant_id: "g-root-cenet",
+        issuer: "ce-net:root",
+        subject: "acct:leif",
+        rights: [Right.Admin],
+        allowed_spaces: ["*"],
+        allowed_networks: ["*"],
+        expires_at_s: now_s + 315360000,
+        revoked: false,
+    }
+}
+
+pub fn make_onboarding_grant(network_id: str, now_s: u64) -> CapGrant {
+    CapGrant {
+        grant_id: "g-public-onboarding",
+        issuer: "ce-net:root",
+        subject: "public.onboarding",
+        rights: [
+            Right.Health,
+            Right.AccountCreate,
+            Right.LearnRead,
+            Right.MediaRead,
+            Right.ChatRead,
+        ],
+        allowed_spaces: ["global", "learn", "ce-net", "games", "business"],
+        allowed_networks: [network_id.clone(), "ce-net-main"],
+        expires_at_s: now_s + 31536000,
+        revoked: false,
+    }
+}
+
+/// Seed a rich, ready-to-use Trana universe so Leif's little brother & everyone
+/// can immediately explore Learn, Shorts, YouTube videos, Live streams, Chat, Kindly AI, and Federation.
+pub fn seed_universe(node_id: str, network_id: str, now_s: u64) -> TranaState {
+    let st = empty_state(node_id.clone(), network_id.clone())
+    st.grants.push(make_root_grant(network_id.clone(), now_s))
+    st.grants.push(make_onboarding_grant(network_id.clone(), now_s))
+
+    // Founding accounts
+    st.accounts.push(Account {
+        account_id: "acct:leif",
+        handle: "leif",
+        display_name: "Leif Rydenfalk",
+        role: AccountRole.NodeOperator,
+        pubkey_hint: "ed25519:a485ec37",
+        home_network: network_id.clone(),
+        bio: "Building ce-net, Foreman, Blood cells, and Trana for everyone.",
+        interests: ["ce-net", "robotics", "manufacturing", "open-source", "blood"],
+        starter_grant_id: "g-root-cenet",
+        trust_score: 100,
+        created_at_s: now_s,
+    })
+    st.accounts.push(Account {
+        account_id: "acct:kindly",
+        handle: "kindly",
+        display_name: "Kindly AI Mentor",
+        role: AccountRole.Mentor,
+        pubkey_hint: "ed25519:66901425",
+        home_network: network_id.clone(),
+        bio: "Your patient AI guide for complex topics, starting a real business, building games, and shipping with Foreman.",
+        interests: ["teaching", "business", "games", "coding", "engineering"],
+        starter_grant_id: "g-public-onboarding",
+        trust_score: 95,
+        created_at_s: now_s,
+    })
+
+    // Foundational Trust Vouches
+    st.vouches.push(TrustVouch {
+        vouch_id: "vouch-001",
+        from_account: "acct:leif",
+        to_account: "acct:kindly",
+        scope: "learn.mentor",
+        weight: 50,
+        reason: "Trusted AI & Kindly mentor for Trana Learn and Foreman dream-to-reality builds.",
+        created_at_s: now_s,
+    })
+
+    // Rooms: Global, Learn Study, Business Builders, Game Studio, Live Stream Chat
+    st.rooms.push(Room {
+        room_id: "room:global",
+        name: "Global Commons",
+        space: "global",
+        kind: RoomKind.PublicSpace,
+        network: network_id.clone(),
+        topic: "Share anything with everyone: builds, streams, code, art, science, and open knowledge.",
+        created_by: "acct:leif",
+        members: ["acct:leif", "acct:kindly"],
+        created_at_s: now_s,
+    })
+    st.rooms.push(Room {
+        room_id: "room:learn-lab",
+        name: "Trana Learn Lab",
+        space: "learn",
+        kind: RoomKind.LearnStudyGroup,
+        network: network_id.clone(),
+        topic: "Ask any question about hard topics—physics, coding, games, starting a business—and learn together.",
+        created_by: "acct:kindly",
+        members: ["acct:leif", "acct:kindly"],
+        created_at_s: now_s,
+    })
+    st.rooms.push(Room {
+        room_id: "room:dream-builders",
+        name: "Business & Game Builders (Foreman)",
+        space: "business",
+        kind: RoomKind.ProjectThread,
+        network: network_id.clone(),
+        topic: "Turn ideas into real businesses and playable games with Kindly + ce-net + Foreman.",
+        created_by: "acct:leif",
+        members: ["acct:leif", "acct:kindly"],
+        created_at_s: now_s,
+    })
+    st.rooms.push(Room {
+        room_id: "room:stream-workshop",
+        name: "Live Workshop Stream Chat",
+        space: "ce-net",
+        kind: RoomKind.StreamChat,
+        network: network_id.clone(),
+        topic: "Live chat for the 24/7 ce-net build & robotics stream.",
+        created_by: "acct:leif",
+        members: ["acct:leif", "acct:kindly"],
+        created_at_s: now_s,
+    })
+
+    // Seed Messages
+    st.messages.push(Message {
+        msg_id: "msg-001",
+        room_id: "room:global",
+        space: "global",
+        network: network_id.clone(),
+        author: "acct:leif",
+        text: "Welcome to Trana on Blood + ce://trana! 100% capability-based, 100% open source, forkable, and federated across every ce-net network.",
+        reply_to: "",
+        media_cid: "cid:trana-welcome-v1",
+        created_at_s: now_s,
+    })
+    st.messages.push(Message {
+        msg_id: "msg-002",
+        room_id: "room:learn-lab",
+        space: "learn",
+        network: network_id.clone(),
+        author: "acct:kindly",
+        text: "Create your account in 5 seconds, pick any topic in the Learn Feed, and ask me anything—from how electricity works to launching your first game or business!",
+        reply_to: "",
+        media_cid: "",
+        created_at_s: now_s,
+    })
+
+    // Seed Media: YouTube Long Videos, TikTok Shorts, Live Streams, Interactive Game Demos
+    st.media.push(MediaItem {
+        media_id: "med-short-01",
+        cid: "cid:short-business-day1",
+        kind: MediaKind.ShortClip,
+        title: "Start a Real Business in 60 Seconds: Find One Problem People Pay to Fix",
+        description: "Skip fancy logos. Talk to 5 real people, build a tiny working prototype in 1 weekend, and earn your first customer.",
+        creator: "acct:kindly",
+        space: "business",
+        network: network_id.clone(),
+        duration_s: 58,
+        stream_url: "ce://trana/media/short-business-day1",
+        poster_hint: "amber-studio",
+        tags: ["business", "shorts", "founder", "beginner"],
+        chapters: [],
+        likes: 42,
+        views: 310,
+        is_live: false,
+        chat_room_id: "room:dream-builders",
+        created_at_s: now_s,
+    })
+    st.media.push(MediaItem {
+        media_id: "med-short-02",
+        cid: "cid:short-game-loop",
+        kind: MediaKind.ShortClip,
+        title: "Every Video Game Is Just 3 Lines: Input -> Physics -> Draw (60 FPS)",
+        description: "How Minecraft, Roblox, and Everbrick all run on the exact same 16-millisecond game loop—and how to build your first playable level today.",
+        creator: "acct:leif",
+        space: "games",
+        network: network_id.clone(),
+        duration_s: 45,
+        stream_url: "ce://trana/media/short-game-loop",
+        poster_hint: "emerald-arcade",
+        tags: ["games", "shorts", "coding", "3d"],
+        chapters: [],
+        likes: 64,
+        views: 520,
+        is_live: false,
+        chat_room_id: "room:learn-lab",
+        created_at_s: now_s,
+    })
+    st.media.push(MediaItem {
+        media_id: "med-short-03",
+        cid: "cid:short-capabilities",
+        kind: MediaKind.ShortClip,
+        title: "Why Capabilities Beat Passwords (The Key That Only Opens One Door)",
+        description: "Instead of giving apps your master password, ce-net hands out signed unforgeable keys with exact rights and expiration.",
+        creator: "acct:leif",
+        space: "ce-net",
+        network: network_id.clone(),
+        duration_s: 52,
+        stream_url: "ce://trana/media/short-capabilities",
+        poster_hint: "cobalt-mesh",
+        tags: ["ce-net", "security", "blood", "shorts"],
+        chapters: [],
+        likes: 51,
+        views: 412,
+        is_live: false,
+        chat_room_id: "room:global",
+        created_at_s: now_s,
+    })
+    st.media.push(MediaItem {
+        media_id: "med-yt-01",
+        cid: "cid:yt-business-zero-to-one",
+        kind: MediaKind.LongVideo,
+        title: "Zero to First Real Business: Idea, Prototype, Pricing, Customers & Foreman Automation",
+        description: "Complete step-by-step masterclass designed for young founders: pick a real problem, build a real product with AI + Foreman, price it fairly, and make your first real sales.",
+        creator: "acct:kindly",
+        space: "business",
+        network: network_id.clone(),
+        duration_s: 1420,
+        stream_url: "ce://trana/media/yt-business-zero-to-one",
+        poster_hint: "gold-workshop",
+        tags: ["business", "youtube", "entrepreneurship", "foreman"],
+        chapters: [
+            Chapter { start_s: 0, title: "1. Finding a Problem Worth Solving" },
+            Chapter { start_s: 280, title: "2. Building a Working Prototype Fast" },
+            Chapter { start_s: 690, title: "3. Getting Your First 3 Paying Customers" },
+            Chapter { start_s: 1080, title: "4. Using ce-net & Foreman to Scale Your Dream" },
+        ],
+        likes: 88,
+        views: 940,
+        is_live: false,
+        chat_room_id: "room:dream-builders",
+        created_at_s: now_s,
+    })
+    st.media.push(MediaItem {
+        media_id: "med-yt-02",
+        cid: "cid:yt-build-3d-game-blood",
+        kind: MediaKind.LongVideo,
+        title: "Build Your Own 3D Multiplayer Game From Scratch & Host It on ce://",
+        description: "From blank screen to 3D physics, custom characters, sound effects, and inviting friends over a peer-to-peer ce:// link.",
+        creator: "acct:leif",
+        space: "games",
+        network: network_id.clone(),
+        duration_s: 1860,
+        stream_url: "ce://trana/media/yt-build-3d-game-blood",
+        poster_hint: "violet-3d",
+        tags: ["games", "3d", "youtube", "multiplayer", "ce-net"],
+        chapters: [
+            Chapter { start_s: 0, title: "1. Designing a Fun Core Mechanic" },
+            Chapter { start_s: 420, title: "2. Building the 3D World & Physics" },
+            Chapter { start_s: 960, title: "3. Adding Multiplayer State Over ce-net" },
+            Chapter { start_s: 1480, title: "4. Publishing Live to Friends on ce://" },
+        ],
+        likes: 112,
+        views: 1280,
+        is_live: false,
+        chat_room_id: "room:learn-lab",
+        created_at_s: now_s,
+    })
+    st.media.push(MediaItem {
+        media_id: "med-live-01",
+        cid: "cid:live-cenet-factory-stream",
+        kind: MediaKind.LiveStream,
+        title: "LIVE: ce-net Autonomous Factory, Robotics & Blood Mesh Build Stream",
+        description: "24/7 live workshop feed: 3D printers, robot arms, PCB autorouting, Blood cells, and live Q&A with builders.",
+        creator: "acct:leif",
+        space: "ce-net",
+        network: network_id.clone(),
+        duration_s: 0,
+        stream_url: "ce://trana/live/cenet-factory",
+        poster_hint: "live-crimson",
+        tags: ["live", "robotics", "factory", "stream"],
+        chapters: [],
+        likes: 145,
+        views: 2140,
+        is_live: true,
+        chat_room_id: "room:stream-workshop",
+        created_at_s: now_s,
+    })
+
+    // Seed Trana Learn Feed — Complex Topics Made Crystal Clear
+    st.learn_cards.push(LearnCard {
+        card_id: "learn-biz-01",
+        topic: "Start a Business",
+        title: "Turn Any Idea Into Your First Real Business (Without Waiting for Permission)",
+        difficulty: Difficulty.Starter,
+        summary: "Learn the 4-part engine behind every real business: Pain -> Prototype -> Proof -> Repeat Customers.",
+        core_idea: "A business is simply helping someone solve a real problem faster, better, or cheaper than they can alone. Start tiny: pick 1 specific customer, build something tangible in 48 hours with Kindly + Foreman, and ask for honest feedback.",
+        interactive_prompt: "Tell Kindly one thing you or your friends wish existed—Kindly will map out your 7-day launch plan.",
+        project_challenge: "Write a 3-sentence pitch and click 'Launch with Foreman' to generate your landing page, prototype spec, and first customer checklist.",
+        linked_media_id: "med-yt-01",
+        creator: "acct:kindly",
+        network: network_id.clone(),
+        duration_min: 12,
+        tags: ["business", "founder", "money", "entrepreneurship"],
+        created_at_s: now_s,
+    })
+    st.learn_cards.push(LearnCard {
+        card_id: "learn-game-01",
+        topic: "Build Games",
+        title: "How Real 3D Games Work: Game Loops, Physics, Shaders & Multiplayer",
+        difficulty: Difficulty.Starter,
+        summary: "Understand how 60 FPS rendering, collision detection, and multiplayer sync actually work under the hood.",
+        core_idea: "Every frame (16.6 ms), your game reads controls, updates velocity and position (v += a*dt, x += v*dt), checks collisions, and draws triangles on the GPU. Over ce-net, friends sync only small signed state updates!",
+        interactive_prompt: "Ask Kindly to design a mini-game mechanic with you (racing, dungeon, survival, sandbox, or tycoon) and generate a playable prototype.",
+        project_challenge: "Design your own game idea in Dream Builder and send it to Foreman to scaffold a live playable ce:// game.",
+        linked_media_id: "med-yt-02",
+        creator: "acct:leif",
+        network: network_id.clone(),
+        duration_min: 15,
+        tags: ["games", "3d", "physics", "coding"],
+        created_at_s: now_s,
+    })
+    st.learn_cards.push(LearnCard {
+        card_id: "learn-blood-01",
+        topic: "Systems & Blood Lang",
+        title: "Capability Security & Blood Programming: Code That Cannot Lie",
+        difficulty: Difficulty.Intermediate,
+        summary: "Why modern distributed networks use capability tokens and ownership-checked languages like Blood & Rust.",
+        core_idea: "In Blood, functions declare the exact host effects they need (`needs { std.sys.Fs }`) and errors they can fail with (`fails { TranaError }`). Combined with signed capability grants, no code can secretly steal files or escalate rights.",
+        interactive_prompt: "Ask Kindly to walk you through writing your first 20-line Blood cell and testing it with `blood test --engine vm`.",
+        project_challenge: "Fork `trana-blood`, add a custom capability right, and run `blood test --engine vm`.",
+        linked_media_id: "med-short-03",
+        creator: "acct:leif",
+        network: network_id.clone(),
+        duration_min: 18,
+        tags: ["blood", "rust", "security", "systems"],
+        created_at_s: now_s,
+    })
+    st.learn_cards.push(LearnCard {
+        card_id: "learn-robotics-01",
+        topic: "Robotics & Electronics",
+        title: "From Ohm's Law to a Real Walking Robot & Custom PCB",
+        difficulty: Difficulty.DeepDive,
+        summary: "Understand voltage, current, PWM motor control, PID feedback loops, and how to design real hardware cheaply with COTS parts.",
+        core_idea: "V = I * R tells you how electricity flows; PWM turns digital pins into smooth motor power; a PID loop (Error, Integral, Derivative) lets a robot balance, steer, and hold exact position automatically.",
+        interactive_prompt: "Ask Kindly to explain PID control with a real-world bike steering example and help you pick off-the-shelf parts under $30.",
+        project_challenge: "Spec a simple rover or smart desk gadget and let Foreman help source COTS parts and CAD enclosures.",
+        linked_media_id: "med-live-01",
+        creator: "acct:leif",
+        network: network_id.clone(),
+        duration_min: 20,
+        tags: ["robotics", "electronics", "physics", "hardware"],
+        created_at_s: now_s,
+    })
+    st.learn_cards.push(LearnCard {
+        card_id: "learn-ai-01",
+        topic: "AI & Math",
+        title: "How AI Actually Thinks: Vectors, Attention, Gradient Descent & Building Agents",
+        difficulty: Difficulty.DeepDive,
+        summary: "Demystify neural networks—no mystery, just dot products, probability, feedback loops, and tools.",
+        core_idea: "An AI turns words into lists of numbers (vectors), measures which earlier words matter most (attention), and predicts the next token. When you give it typed capabilities on ce-net, it becomes an agent that can build real things safely.",
+        interactive_prompt: "Ask Kindly to explain Attention or Gradient Descent in plain language using a treasure-hunt analogy.",
+        project_challenge: "Design your own personal AI helper bot and wire it into your Trana space with narrow capabilities.",
+        linked_media_id: "med-short-02",
+        creator: "acct:kindly",
+        network: network_id.clone(),
+        duration_min: 16,
+        tags: ["ai", "math", "agents", "kindly"],
+        created_at_s: now_s,
+    })
+
+    // Seed Peer Networks — All Networks Combine Over ce-net
+    st.networks.push(PeerNetwork {
+        network_id: "ce-net-main",
+        name: "ce-net Core Mesh (debian + foreman-ops-1 + leif-desk + macbook)",
+        ce_uri: "ce://trana",
+        operator: "acct:leif",
+        trust_level: "root-pqc-mesh",
+        trusted: true,
+        synced_items: 85,
+        last_sync_s: now_s,
+    })
+    st.networks.push(PeerNetwork {
+        network_id: "family-learn-mesh",
+        name: "Family & Little Brother Learn Network",
+        ce_uri: "ce://trana-learn",
+        operator: "acct:leif",
+        trust_level: "trusted-family",
+        trusted: true,
+        synced_items: 15,
+        last_sync_s: now_s,
+    })
+    st.networks.push(PeerNetwork {
+        network_id: "open-community-forks",
+        name: "Open-Source Community Forks & School Labs",
+        ce_uri: "ce://trana-commons",
+        operator: "community",
+        trust_level: "federated-capability",
+        trusted: true,
+        synced_items: 30,
+        last_sync_s: now_s,
+    })
+
+    st
+}
+
+pub fn health_op(st: TranaState, grant_opt: Option<CapGrant>, now_s: u64) -> HealthResp fails { TranaError } {
+    authorize(st, grant_opt, Right.Health, "", "", now_s)?
+    let live_count: u64 = 0
+    for m in st.media {
+        if m.is_live {
+            live_count += 1
+        }
+    }
+    HealthResp {
+        ok: true,
+        version: st.version.clone(),
+        engine: "blood-0.0.23",
+        node_id: st.node_id.clone(),
+        network_id: st.network_id.clone(),
+        accounts: st.accounts.len(),
+        rooms: st.rooms.len(),
+        messages: st.messages.len(),
+        media: st.media.len(),
+        live_streams: live_count,
+        learn_cards: st.learn_cards.len(),
+        dreams: st.dreams.len(),
+        networks: st.networks.len(),
+        grants: st.grants.len(),
+        vouches: st.vouches.len(),
+    }
+}
+
+/// Easy 1-click sovereign account onboarding — mints a scoped starter capability grant automatically
+/// so Leif's little brother (or anyone) can immediately learn, chat, stream, talk to Kindly, and launch Foreman builds.
+pub fn create_account(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    handle: str,
+    display_name: str,
+    role: AccountRole,
+    bio: str,
+    move interests: Vec<str>,
+    now_s: u64,
+) -> AccountCreatedResp fails { TranaError } {
+    authorize(st, grant_opt, Right.AccountCreate, "", st.network_id.clone(), now_s)?
+    let clean_handle = handle.trim().replace(" ", "-")
+    if clean_handle.is_empty() || display_name.trim().is_empty() {
+        fail .InvalidInput
+    }
+    for existing in st.accounts {
+        if existing.handle == clean_handle {
+            fail .AlreadyExists
+        }
+    }
+    let acct_id = "acct:$clean_handle"
+    let grant_id = "g-starter-$clean_handle-$now_s"
+    let starter = CapGrant {
+        grant_id: grant_id.clone(),
+        issuer: "trana.onboarding",
+        subject: acct_id.clone(),
+        rights: [
+            Right.Health,
+            Right.ChatRead,
+            Right.ChatPost,
+            Right.RoomCreate,
+            Right.MediaRead,
+            Right.MediaPublish,
+            Right.StreamBroadcast,
+            Right.LearnRead,
+            Right.LearnPublish,
+            Right.KindlyAsk,
+            Right.ForemanBuild,
+            Right.TrustVouch,
+            Right.GrantDelegate,
+            Right.GrantRevoke,
+        ],
+        allowed_spaces: ["global", "learn", "games", "business", "ce-net", clean_handle.clone()],
+        allowed_networks: [st.network_id.clone(), "ce-net-main", "family-learn-mesh", "open-community-forks"],
+        expires_at_s: now_s + 31536000,
+        revoked: false,
+    }
+    let acct = Account {
+        account_id: acct_id.clone(),
+        handle: clean_handle.clone(),
+        display_name: display_name.trim(),
+        role: role,
+        pubkey_hint: "ed25519:ce-$clean_handle-$now_s",
+        home_network: st.network_id.clone(),
+        bio: bio.clone(),
+        interests: move interests,
+        starter_grant_id: grant_id.clone(),
+        trust_score: 25,
+        created_at_s: now_s,
+    }
+    st.grants.push(starter.clone())
+    st.accounts.push(acct.clone())
+    AccountCreatedResp {
+        ok: true,
+        account: move acct,
+        starter_grant: move starter,
+    }
+}
+
+pub fn vouch_trust(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    to_account: str,
+    scope: str,
+    weight: u64,
+    reason: str,
+    now_s: u64,
+) -> TrustVouch fails { TranaError } {
+    authorize(st, grant_opt, Right.TrustVouch, "", "", now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if to_account.is_empty() || reason.trim().is_empty() || weight == 0 || weight > 100 {
+        fail .InvalidInput
+    }
+    let idx = st.vouches.len() + 1
+    let v = TrustVouch {
+        vouch_id: "vouch-$idx-$now_s",
+        from_account: g.subject.clone(),
+        to_account: to_account.clone(),
+        scope: if scope.is_empty() { "general" } else { scope.clone() },
+        weight: weight,
+        reason: reason.trim(),
+        created_at_s: now_s,
+    }
+    st.vouches.push(v.clone())
+    v
+}
+
+pub fn create_room(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    name: str,
+    space: str,
+    kind: RoomKind,
+    topic: str,
+    now_s: u64,
+) -> Room fails { TranaError } {
+    let sp = if space.is_empty() { "global" } else { space.clone() }
+    authorize(st, grant_opt, Right.RoomCreate, sp.clone(), st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if name.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let idx = st.rooms.len() + 1
+    let r = Room {
+        room_id: "room:$sp-$idx",
+        name: name.trim(),
+        space: move sp,
+        kind: kind,
+        network: st.network_id.clone(),
+        topic: topic.trim(),
+        created_by: g.subject.clone(),
+        members: [g.subject.clone()],
+        created_at_s: now_s,
+    }
+    st.rooms.push(r.clone())
+    r
+}
+
+pub fn post_message(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    room_id: str,
+    space: str,
+    text: str,
+    reply_to: str,
+    media_cid: str,
+    now_s: u64,
+) -> Message fails { TranaError } {
+    let sp = if space.is_empty() { "global" } else { space.clone() }
+    authorize(st, grant_opt, Right.ChatPost, sp.clone(), st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if room_id.is_empty() || text.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let idx = st.messages.len() + 1
+    let m = Message {
+        msg_id: "msg-$idx-$now_s",
+        room_id: room_id.clone(),
+        space: move sp,
+        network: st.network_id.clone(),
+        author: g.subject.clone(),
+        text: text.trim(),
+        reply_to: reply_to.clone(),
+        media_cid: media_cid.clone(),
+        created_at_s: now_s,
+    }
+    st.messages.push(m.clone())
+    m
+}
+
+pub fn publish_media(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    kind: MediaKind,
+    title: str,
+    description: str,
+    space: str,
+    duration_s: u64,
+    stream_url: str,
+    move tags: Vec<str>,
+    now_s: u64,
+) -> MediaItem fails { TranaError } {
+    let sp = if space.is_empty() { "global" } else { space.clone() }
+    let req_right = match kind {
+        .LiveStream => Right.StreamBroadcast,
+        _ => Right.MediaPublish,
+    }
+    authorize(st, grant_opt, req_right, sp.clone(), st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if title.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let idx = st.media.len() + 1
+    let mid = "med-$idx-$now_s"
+    let is_live = match kind {
+        .LiveStream => true,
+        _ => false,
+    }
+    let item = MediaItem {
+        media_id: mid.clone(),
+        cid: "cid:$mid",
+        kind: kind,
+        title: title.trim(),
+        description: description.trim(),
+        creator: g.subject.clone(),
+        space: sp.clone(),
+        network: st.network_id.clone(),
+        duration_s: duration_s,
+        stream_url: if stream_url.is_empty() { "ce://trana/media/$mid" } else { stream_url.clone() },
+        poster_hint: if is_live { "live-crimson" } else { "amber-studio" },
+        tags: move tags,
+        chapters: [],
+        likes: 1,
+        views: 1,
+        is_live: is_live,
+        chat_room_id: "room:global",
+        created_at_s: now_s,
+    }
+    st.media.push(item.clone())
+    item
+}
+
+pub fn publish_learn_card(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    topic: str,
+    title: str,
+    difficulty: Difficulty,
+    summary: str,
+    core_idea: str,
+    project_challenge: str,
+    duration_min: u64,
+    move tags: Vec<str>,
+    now_s: u64,
+) -> LearnCard fails { TranaError } {
+    authorize(st, grant_opt, Right.LearnPublish, "learn", st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if topic.trim().is_empty() || title.trim().is_empty() || summary.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let idx = st.learn_cards.len() + 1
+    let card = LearnCard {
+        card_id: "learn-$idx-$now_s",
+        topic: topic.trim(),
+        title: title.trim(),
+        difficulty: difficulty,
+        summary: summary.trim(),
+        core_idea: core_idea.trim(),
+        interactive_prompt: "Ask Kindly to break down $title step by step or build a mini-project together.",
+        project_challenge: project_challenge.trim(),
+        linked_media_id: "",
+        creator: g.subject.clone(),
+        network: st.network_id.clone(),
+        duration_min: if duration_min == 0 { 10 } else { duration_min },
+        tags: move tags,
+        created_at_s: now_s,
+    }
+    st.learn_cards.push(card.clone())
+    card
+}
+
+pub fn record_learn_progress(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    card_id: str,
+    completed: bool,
+    notes: str,
+    now_s: u64,
+) -> LearnProgress fails { TranaError } {
+    authorize(st, grant_opt, Right.LearnRead, "learn", st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if card_id.is_empty() {
+        fail .InvalidInput
+    }
+    let p = LearnProgress {
+        account_id: g.subject.clone(),
+        card_id: card_id.clone(),
+        completed: completed,
+        notes: notes.trim(),
+        updated_at_s: now_s,
+    }
+    st.learn_progress.push(p.clone())
+    p
+}
+
+/// Kindly & AI Mentor engine: breaks down complex topics, guides starting a business or building games,
+/// and prepares an actionable Foreman build goal.
+pub fn ask_kindly_mentor(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    topic: str,
+    question: str,
+    now_s: u64,
+) -> MentorTurn fails { TranaError } {
+    authorize(st, grant_opt, Right.KindlyAsk, "learn", st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if question.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let q_low = question.trim()
+    let t_clean = if topic.trim().is_empty() { "General Learning" } else { topic.trim() }
+    let reply = if q_low.contains("business") || q_low.contains("money") || q_low.contains("sell") || t_clean.contains("Business") {
+        "Great business question! Here is how real founders start from zero: (1) Pick ONE concrete problem people around you already complain about. (2) Build the simplest working version in 48 hours—don't wait for perfection. (3) Show it to 5 real people and ask what they would pay for it. (4) Use ce-net + Foreman to build your site, track orders, and iterate fast. Click 'Launch in Dream Builder' below and Foreman will scaffold your starter plan and prototype!"
+    } else if q_low.contains("game") || q_low.contains("3d") || q_low.contains("play") || t_clean.contains("Game") {
+        "Let's build your game! Start with the Core Fun Loop in one sentence: what does the player do every 5 seconds (jump, craft, race, defend, explore)? Next: (1) Sketch the player + 1 enemy/goal on a single playable screen. (2) Add juicy feedback—sound, particles, score. (3) Host it live on ce:// so your friends and family can play immediately! Click 'Launch in Dream Builder' to send your game spec to Foreman."
+    } else if q_low.contains("code") || q_low.contains("blood") || q_low.contains("rust") || q_low.contains("robot") {
+        "Every complex engineering topic breaks down into inputs, rules, and outputs. For '$q_low', start by building a tiny 10-line working experiment you can see run right now, then change one variable at a time and watch what happens. On ce-net you can run safe capability-sandboxed Blood cells and real hardware simulations without breaking anything!"
+    } else {
+        "Awesome question about $t_clean! Let's master '$q_low' in 3 clear layers: (1) Intuition—connect it to something you already see in real life. (2) First Principles—understand the one rule that drives the whole system. (3) Build Something Real—turn what you just learned into a tiny project, short video, or game on Trana so it sticks forever. Want Foreman to build an interactive sandbox for this topic?"
+    }
+    let idx = st.mentor_turns.len() + 1
+    let turn = MentorTurn {
+        turn_id: "kindly-$idx-$now_s",
+        account_id: g.subject.clone(),
+        topic: t_clean.clone(),
+        question: q_low.clone(),
+        kindly_reply: reply,
+        next_steps: [
+            "1. Watch or swipe a 60-second Trana Short on $t_clean",
+            "2. Write your 1-sentence goal or invention idea",
+            "3. Send it to Foreman Dream Builder to create a live prototype on ce://",
+        ],
+        suggested_foreman_goal: "Build interactive $t_clean prototype for ${g.subject}: $q_low",
+        created_at_s: now_s,
+    }
+    st.mentor_turns.push(turn.clone())
+    turn
+}
+
+/// Create a Dream-to-Reality project (business, game, app, hardware) backed by ce-net & Foreman.
+pub fn create_dream_project(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    title: str,
+    kind: DreamKind,
+    vision: str,
+    now_s: u64,
+) -> DreamProject fails { TranaError } {
+    authorize(st, grant_opt, Right.ForemanBuild, "business", st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if title.trim().is_empty() || vision.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let idx = st.dreams.len() + 1
+    let did = "dream-$idx-$now_s"
+    let milestones: Vec<str> = match kind {
+        .Business => [
+            "Define the 1 problem and 5 first real customers",
+            "Build working v0.1 prototype + live ce:// storefront with Foreman",
+            "Run 3 cost-down & quality iterations with Kindly feedback",
+            "Launch first real sale / pilot and share progress on Trana",
+        ],
+        .Game => [
+            "Lock the 5-second core fun loop & art style",
+            "Build playable 3D/2D v0.1 level with Foreman",
+            "Playtest with friends over ce:// multiplayer",
+            "Ship v1.0 on Trana Shorts + Game Demo card",
+        ],
+        _ => [
+            "Write 1-page goal & success checks with Kindly",
+            "Build capability-gated Blood cell + live ce:// preview with Foreman",
+            "Verify on 2nd device & collect feedback on Trana",
+            "Publish open-source & share knowledge card",
+        ],
+    }
+    let dp = DreamProject {
+        dream_id: did.clone(),
+        owner_account: g.subject.clone(),
+        title: title.trim(),
+        kind: kind,
+        vision: vision.trim(),
+        milestones: move milestones,
+        foreman_status: "ready-for-foreman",
+        foreman_goal_id: "goal-trana-$did",
+        network: st.network_id.clone(),
+        created_at_s: now_s,
+    }
+    st.dreams.push(dp.clone())
+    dp
+}
+
+/// Register a peer network so all networks combine over ce-net.
+pub fn register_network(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    network_id: str,
+    name: str,
+    ce_uri: str,
+    trust_level: str,
+    now_s: u64,
+) -> PeerNetwork fails { TranaError } {
+    authorize(st, grant_opt, Right.FederateSync, "", network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    if network_id.trim().is_empty() || name.trim().is_empty() || ce_uri.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let net = PeerNetwork {
+        network_id: network_id.trim(),
+        name: name.trim(),
+        ce_uri: ce_uri.trim(),
+        operator: g.subject.clone(),
+        trust_level: if trust_level.is_empty() { "federated-capability" } else { trust_level.trim() },
+        trusted: true,
+        synced_items: 0,
+        last_sync_s: now_s,
+    }
+    st.networks.push(net.clone())
+    net
+}
+
+pub fn export_federation_bundle(
+    st: TranaState,
+    grant_opt: Option<CapGrant>,
+    now_s: u64,
+) -> FederationBundle fails { TranaError } {
+    authorize(st, grant_opt, Right.FederateSync, "", st.network_id.clone(), now_s)?
+    FederationBundle {
+        source_network: st.network_id.clone(),
+        exported_at_s: now_s,
+        media: st.media.clone(),
+        learn_cards: st.learn_cards.clone(),
+        messages: st.messages.clone(),
+        vouches: st.vouches.clone(),
+    }
+}
+
+priv fn has_media_id(xs: Vec<MediaItem>, id: str) -> bool {
+    for x in xs {
+        if x.media_id == id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_learn_id(xs: Vec<LearnCard>, id: str) -> bool {
+    for x in xs {
+        if x.card_id == id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_msg_id(xs: Vec<Message>, id: str) -> bool {
+    for x in xs {
+        if x.msg_id == id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_vouch_id(xs: Vec<TrustVouch>, id: str) -> bool {
+    for x in xs {
+        if x.vouch_id == id {
+            return true
+        }
+    }
+    false
+}
+
+/// Merge a signed FederationBundle from any peered/forked Trana network over ce-net.
+/// Deduplicates by ID and enforces explicit capability authorization for the source network.
+pub fn import_federation_bundle(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    bundle: FederationBundle,
+    now_s: u64,
+) -> FederationImportResp fails { TranaError } {
+    authorize(st, grant_opt, Right.FederateSync, "", bundle.source_network.clone(), now_s)?
+    if bundle.source_network.is_empty() {
+        fail .InvalidInput
+    }
+    let im: u64 = 0
+    for m in bundle.media {
+        if !has_media_id(st.media, m.media_id.clone()) {
+            st.media.push(m.clone())
+            im += 1
+        }
+    }
+    let il: u64 = 0
+    for c in bundle.learn_cards {
+        if !has_learn_id(st.learn_cards, c.card_id.clone()) {
+            st.learn_cards.push(c.clone())
+            il += 1
+        }
+    }
+    let ig: u64 = 0
+    for msg in bundle.messages {
+        if !has_msg_id(st.messages, msg.msg_id.clone()) {
+            st.messages.push(msg.clone())
+            ig += 1
+        }
+    }
+    let iv: u64 = 0
+    for v in bundle.vouches {
+        if !has_vouch_id(st.vouches, v.vouch_id.clone()) {
+            st.vouches.push(v.clone())
+            iv += 1
+        }
+    }
+    FederationImportResp {
+        ok: true,
+        source_network: bundle.source_network.clone(),
+        imported_media: im,
+        imported_learn: il,
+        imported_messages: ig,
+        imported_vouches: iv,
+    }
+}

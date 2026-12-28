@@ -1,0 +1,487 @@
+namespace trana
+
+priv fn test_admin_grant(now_s: u64) -> CapGrant {
+    CapGrant {
+        grant_id: "g-test-admin",
+        issuer: "ce-net:root",
+        subject: "acct:leif",
+        rights: [Right.Admin],
+        allowed_spaces: ["*"],
+        allowed_networks: ["*"],
+        expires_at_s: now_s + 1000000,
+        revoked: false,
+    }
+}
+
+priv fn test_mod_grant(subject: str, now_s: u64) -> CapGrant {
+    CapGrant {
+        grant_id: "g-test-mod-$subject",
+        issuer: "ce-net:root",
+        subject: subject.clone(),
+        rights: [Right.ChatRead, Right.ChatPost],
+        allowed_spaces: ["global"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now_s + 1000000,
+        revoked: false,
+    }
+}
+
+priv fn test_register_identity(
+    mut gate: PublicGateState,
+    handle: str,
+    pubkey_ed25519: str,
+    addr: str,
+    now_s: u64,
+) -> BrowserIdentity {
+    let ch = issue_pow_challenge(mut gate, addr.clone(), 6, now_s) catch {
+        _ => {
+            assert(false)
+            return BrowserIdentity {
+                identity_id: "",
+                handle: "",
+                pubkey_ed25519: "",
+                registered_addr: "",
+                created_at_s: 0,
+                replies_from_others: 0,
+                frozen: false,
+                frozen_reason: "",
+                frozen_by: "",
+                frozen_at_s: 0,
+                grant_id: "",
+            }
+        }
+    }
+    let sol_opt = solve_pow_challenge(ch, pubkey_ed25519.clone(), 100000)
+    let .Some(sol) = sol_opt else {
+        assert(false)
+        return BrowserIdentity {
+            identity_id: "",
+            handle: "",
+            pubkey_ed25519: "",
+            registered_addr: "",
+            created_at_s: 0,
+            replies_from_others: 0,
+            frozen: false,
+            frozen_reason: "",
+            frozen_by: "",
+            frozen_at_s: 0,
+            grant_id: "",
+        }
+    }
+    register_browser_identity(mut gate, handle, pubkey_ed25519, addr, sol, now_s) catch {
+        _ => {
+            assert(false)
+            return BrowserIdentity {
+                identity_id: "",
+                handle: "",
+                pubkey_ed25519: "",
+                registered_addr: "",
+                created_at_s: 0,
+                replies_from_others: 0,
+                frozen: false,
+                frozen_reason: "",
+                frozen_by: "",
+                frozen_at_s: 0,
+                grant_id: "",
+            }
+        }
+    }
+}
+
+test "public_kill_switch_blocks_everyone_and_reenable_restores_access" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let admin = test_admin_grant(now)
+
+    // Initially open on public spaces, NEVER open on org-* or private spaces
+    assert(is_public_open(gate, Right.ChatRead, "global", now + 1))
+    assert(is_public_open(gate, Right.ChatPost, "global", now + 1))
+    assert(!is_public_open(gate, Right.ChatRead, "org-twinton", now + 1))
+    assert(!is_public_open(gate, Right.ChatRead, "private", now + 1))
+
+    // Non-admin cannot flip the kill switch
+    let stranger = test_mod_grant("acct:stranger", now)
+    let bad_flip = try set_public_switch(mut gate, .Some(stranger), false, "unauthorized", now + 2)
+    assert(bad_flip.is_err())
+    assert(is_public_open(gate, Right.ChatPost, "global", now + 3))
+
+    // Admin flips trana.public:off -> blocks everyone immediately
+    let off_res = try set_public_switch(mut gate, .Some(admin.clone()), false, "incident response", now + 5)
+    assert(off_res.is_ok())
+    assert(!is_public_open(gate, Right.ChatRead, "global", now + 6))
+    assert(!is_public_open(gate, Right.ChatPost, "global", now + 6))
+    assert(!is_public_open(gate, Right.AccountCreate, "global", now + 6))
+    assert(gate.revoked_everyone_grant_ids.len() >= 2)
+
+    // Issuing PoW challenge fails closed with PublicClosed while off
+    let pow_blocked = try issue_pow_challenge(mut gate, "203.0.113.10", 6, now + 7)
+    assert(pow_blocked.is_err())
+
+    // Re-enabling restores public access with fresh grants while old IDs remain revoked
+    let on_res = try set_public_switch(mut gate, .Some(admin), true, "all clear", now + 20)
+    assert(on_res.is_ok())
+    assert(is_public_open(gate, Right.ChatRead, "global", now + 21))
+    assert(is_public_open(gate, Right.ChatPost, "global", now + 21))
+    assert(is_public_open(gate, Right.AccountCreate, "global", now + 21))
+    assert(!is_public_open(gate, Right.ChatRead, "org-secret", now + 21))
+    let pow_ok = try issue_pow_challenge(mut gate, "203.0.113.10", 6, now + 22)
+    assert(pow_ok.is_ok())
+}
+
+test "pow_valid_passes_invalid_replay_and_expired_fail_closed" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let pk = "1111111111111111111111111111111111111111111111111111111111111111"
+
+    let ch = issue_pow_challenge(mut gate, "198.51.100.5", 8, now) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let sol_opt = solve_pow_challenge(ch.clone(), pk.clone(), 200000)
+    let .Some(valid_sol) = sol_opt else {
+        assert(false)
+        return
+    }
+
+    // Valid PoW verifies cleanly
+    let ok_v = try verify_pow_solution(gate, valid_sol.clone(), now + 10)
+    assert(ok_v.is_ok())
+
+    // Tampered digest fails closed
+    let bad_digest = PowSolution {
+        challenge_id: valid_sol.challenge_id.clone(),
+        pubkey_ed25519: pk.clone(),
+        counter: valid_sol.counter,
+        digest_hex: "00000000000000000000000000000000",
+    }
+    let bad_v1 = try verify_pow_solution(gate, bad_digest, now + 10)
+    assert(bad_v1.is_err())
+
+    // Wrong counter fails closed
+    let bad_counter = PowSolution {
+        challenge_id: valid_sol.challenge_id.clone(),
+        pubkey_ed25519: pk.clone(),
+        counter: valid_sol.counter + 1,
+        digest_hex: valid_sol.digest_hex.clone(),
+    }
+    let bad_v2 = try verify_pow_solution(gate, bad_counter, now + 10)
+    assert(bad_v2.is_err())
+
+    // Expired challenge fails closed
+    let exp_v = try verify_pow_solution(gate, valid_sol.clone(), ch.expires_at_s + 1)
+    assert(exp_v.is_err())
+
+    // Registering consumes challenge -> replay fails closed
+    let reg = try register_browser_identity(mut gate, "alice", pk.clone(), "198.51.100.5", valid_sol.clone(), now + 15)
+    assert(reg.is_ok())
+
+    let pk2 = "2222222222222222222222222222222222222222222222222222222222222222"
+    let replay = try register_browser_identity(mut gate, "alice2", pk2, "198.51.100.5", valid_sol, now + 16)
+    assert(replay.is_err())
+}
+
+test "new_identity_limits_links_size_and_transition_to_established" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let pk_new = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let ident = test_register_identity(mut gate, "newbie", pk_new, "198.51.100.20", now)
+
+    // New identity tier + vote weight = 0
+    let tier0 = check_identity_tier(gate, ident.identity_id.clone(), now + 60) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(tier0 == IdentityTrustTier.NewIdentity)
+    let w0 = vote_weight_for_identity(gate, ident.identity_id.clone(), now + 60) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(w0 == 0)
+
+    // Links disallowed for NewIdentity
+    let link_err = try check_post_rate_limit(
+        mut gate,
+        ident.identity_id.clone(),
+        "198.51.100.20",
+        "global",
+        "Check out https://spam.example.com/free",
+        false,
+        now + 61,
+    )
+    assert(link_err.is_err())
+
+    // Media disallowed for NewIdentity
+    let media_err = try check_post_rate_limit(
+        mut gate,
+        ident.identity_id.clone(),
+        "198.51.100.20",
+        "global",
+        "Nice photo!",
+        true,
+        now + 62,
+    )
+    assert(media_err.is_err())
+
+    // Payload > 2000 bytes disallowed for NewIdentity
+    let big_buf = std.bytes.Bytes.with_capacity(2005)
+    for _ in 0..2001 {
+        big_buf.push_byte(97)
+    }
+    let big_text = big_buf.to_str() catch { _ => "" }
+    assert(big_text.len() == 2001)
+    let size_err = try check_post_rate_limit(
+        mut gate,
+        ident.identity_id.clone(),
+        "198.51.100.20",
+        "global",
+        big_text,
+        false,
+        now + 63,
+    )
+    assert(size_err.is_err())
+
+    // 5 valid posts/hr pass (rejected attempts above did NOT burn quota!)
+    for i in 0..5 {
+        let p = try check_post_rate_limit(
+            mut gate,
+            ident.identity_id.clone(),
+            "198.51.100.20",
+            "global",
+            "Hello world post $i",
+            false,
+            now + 70 + i,
+        )
+        assert(p.is_ok())
+    }
+    // 6th post within the same hour MUST be blocked
+    let sixth = try check_post_rate_limit(
+        mut gate,
+        ident.identity_id.clone(),
+        "198.51.100.20",
+        "global",
+        "Sixth post blocked",
+        false,
+        now + 80,
+    )
+    assert(sixth.is_err())
+
+    // Self-replies do NOT establish the identity
+    let self_r = record_reply_from_other(mut gate, ident.identity_id.clone(), ident.identity_id.clone()) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(self_r == 0)
+
+    // 24h elapsed alone with <3 replies is STILL NewIdentity (weight = 0)
+    let _ = try record_reply_from_other(mut gate, ident.identity_id.clone(), "id:pub:peer1")
+    let _ = try record_reply_from_other(mut gate, ident.identity_id.clone(), "id:pub:peer2")
+    let still_new = check_identity_tier(gate, ident.identity_id.clone(), now + 86400) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(still_new == IdentityTrustTier.NewIdentity)
+
+    // 3rd reply from another identity, still <24h -> STILL NewIdentity
+    let r3 = record_reply_from_other(mut gate, ident.identity_id.clone(), "id:pub:peer3") catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r3 == 3)
+    let before_24h = check_identity_tier(gate, ident.identity_id.clone(), now + 86399) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(before_24h == IdentityTrustTier.NewIdentity)
+
+    // At >=24h AND >=3 replies -> EstablishedIdentity! Weight = 1, links & media allowed, 30/hr!
+    let est_time = now + 86400
+    let est_tier = check_identity_tier(gate, ident.identity_id.clone(), est_time) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(est_tier == IdentityTrustTier.EstablishedIdentity)
+    let w1 = vote_weight_for_identity(gate, ident.identity_id.clone(), est_time) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(w1 == 1)
+
+    let link_media_ok = try check_post_rate_limit(
+        mut gate,
+        ident.identity_id.clone(),
+        "198.51.100.20",
+        "global",
+        "Sharing build progress: https://trana.app/builds/1",
+        true,
+        est_time + 1,
+    )
+    assert(link_media_ok.is_ok())
+}
+
+test "community_flags_autohide_dedup_tombstone_and_freeze" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let mod_grant = test_mod_grant("acct:lead", now)
+
+    // Register 4 identities (3 will become Established, 1 stays New)
+    let id1 = test_register_identity(mut gate, "modpeer1", "3333333333333333333333333333333333333333333333333333333333333333", "203.0.113.1", now)
+    let id2 = test_register_identity(mut gate, "modpeer2", "4444444444444444444444444444444444444444444444444444444444444444", "203.0.113.2", now)
+    let id3 = test_register_identity(mut gate, "modpeer3", "5555555555555555555555555555555555555555555555555555555555555555", "203.0.113.3", now)
+    let id_new = test_register_identity(mut gate, "freshuser", "6666666666666666666666666666666666666666666666666666666666666666", "203.0.113.4", now)
+
+    // Promote id1, id2, id3 with 3 replies from others each
+    for _ in 0..3 {
+        let _ = try record_reply_from_other(mut gate, id1.identity_id.clone(), "id:pub:helper")
+        let _ = try record_reply_from_other(mut gate, id2.identity_id.clone(), "id:pub:helper")
+        let _ = try record_reply_from_other(mut gate, id3.identity_id.clone(), "id:pub:helper")
+    }
+    let later = now + 90000
+
+    // New identity CANNOT flag content
+    let new_flag = try flag_content(mut gate, id_new.identity_id.clone(), "msg-spam-99", "spam", later)
+    assert(new_flag.is_err())
+
+    // Flag #1 from id1 -> count 1, not hidden yet
+    let f1 = flag_content(mut gate, id1.identity_id.clone(), "msg-spam-99", "spam", later + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(f1.distinct_established_flags == 1)
+    assert(!f1.auto_hidden)
+    assert(is_content_visible(gate, "msg-spam-99"))
+
+    // Duplicate flag from id1 MUST fail and NOT double count
+    let dup = try flag_content(mut gate, id1.identity_id.clone(), "msg-spam-99", "spam again", later + 2)
+    assert(dup.is_err())
+    assert(is_content_visible(gate, "msg-spam-99"))
+
+    // Flag #2 from id2 -> count 2, still visible
+    let f2 = flag_content(mut gate, id2.identity_id.clone(), "msg-spam-99", "phishing", later + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(f2.distinct_established_flags == 2)
+    assert(!f2.auto_hidden)
+    assert(is_content_visible(gate, "msg-spam-99"))
+
+    // Flag #3 from id3 -> count 3 -> AUTO-HIDDEN pending review!
+    let f3 = flag_content(mut gate, id3.identity_id.clone(), "msg-spam-99", "scam link", later + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(f3.distinct_established_flags == 3)
+    assert(f3.auto_hidden)
+    assert(is_content_hidden(gate, "msg-spam-99"))
+    assert(!is_content_visible(gate, "msg-spam-99"))
+
+    // Non-moderator cannot remove content
+    let unauth = test_mod_grant("acct:rando", later)
+    let bad_rm = try moderate_remove_content(mut gate, .Some(unauth), "msg-spam-99", "no rights", later + 5)
+    assert(bad_rm.is_err())
+
+    // Named moderator (acct:lead) removes content -> permanent PublicTombstone written
+    let tomb = moderate_remove_content(mut gate, .Some(mod_grant.clone()), "msg-spam-99", "confirmed phishing", later + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(tomb.content_id == "msg-spam-99")
+    assert(tomb.reason == "confirmed phishing")
+    assert(tomb.moderator == "acct:lead")
+    assert(tomb.removed_at_s == later + 10)
+    assert(find_tombstone(gate, "msg-spam-99").is_some())
+
+    // Moderator freezes id1 -> Frozen everywhere (tier, posting, voting, flagging all refused)
+    let frozen = freeze_identity(mut gate, .Some(mod_grant), id1.identity_id.clone(), "repeated abuse", later + 20) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(frozen.frozen)
+    let f_tier = check_identity_tier(gate, id1.identity_id.clone(), later + 21) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(f_tier == IdentityTrustTier.Frozen)
+    let f_post = try check_post_rate_limit(mut gate, id1.identity_id.clone(), "203.0.113.1", "global", "let me post", false, later + 22)
+    assert(f_post.is_err())
+    let f_vote = try vote_weight_for_identity(gate, id1.identity_id.clone(), later + 23)
+    assert(f_vote.is_err())
+    let f_flag = try flag_content(mut gate, id1.identity_id.clone(), "msg-other-1", "test", later + 24)
+    assert(f_flag.is_err())
+}
+
+test "per_address_signup_cap_blocks_fourth_identity_per_day" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let addr = "198.51.100.77"
+
+    let _ = test_register_identity(mut gate, "u1", "7777777777777777777777777777777777777777777777777777777777777771", addr.clone(), now + 1)
+    let _ = test_register_identity(mut gate, "u2", "7777777777777777777777777777777777777777777777777777777777777772", addr.clone(), now + 2)
+    let _ = test_register_identity(mut gate, "u3", "7777777777777777777777777777777777777777777777777777777777777773", addr.clone(), now + 3)
+
+    // 4th signup from same address within 24h MUST fail even with valid PoW
+    let pk4 = "7777777777777777777777777777777777777777777777777777777777777774"
+    let ch4 = issue_pow_challenge(mut gate, addr.clone(), 6, now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let sol4_opt = solve_pow_challenge(ch4, pk4.clone(), 100000)
+    let .Some(sol4) = sol4_opt else {
+        assert(false)
+        return
+    }
+    let blocked = try register_browser_identity(mut gate, "u4", pk4, addr, sol4, now + 5)
+    assert(blocked.is_err())
+}
+
+test "grant_public_broadcast_refuses_private_spaces_and_single_grant_revocation" {
+    let now: u64 = 1798502400
+    let gate = init_public_gate("ce-net-main", now)
+    let admin = test_admin_grant(now)
+
+    // Cannot grant public.broadcast access to org-* space or Right.Admin
+    let bad_org = make_everyone_grant("g-bad-org", "ce-net-main", [Right.ChatRead], ["org-internal"], now + 3600)
+    assert((try grant_public_broadcast(mut gate, .Some(admin.clone()), bad_org, now + 1)).is_err())
+
+    let bad_admin = make_everyone_grant("g-bad-admin", "ce-net-main", [Right.Admin], ["global"], now + 3600)
+    assert((try grant_public_broadcast(mut gate, .Some(admin.clone()), bad_admin, now + 1)).is_err())
+
+    // Valid new public space grant succeeds, then revoking it closes that space immediately
+    let ok_space = make_everyone_grant("g-pub-robotics", "ce-net-main", [Right.ChatRead], ["robotics"], now + 3600)
+    assert((try grant_public_broadcast(mut gate, .Some(admin.clone()), ok_space, now + 2)).is_ok())
+    assert(is_public_open(gate, Right.ChatRead, "robotics", now + 3))
+
+    assert((try revoke_public_broadcast_grant(mut gate, .Some(admin), "g-pub-robotics", now + 4)).is_ok())
+    assert(!is_public_open(gate, Right.ChatRead, "robotics", now + 5))
+}

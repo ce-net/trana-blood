@@ -1,0 +1,525 @@
+namespace trana
+
+test "cid_is_deterministic_domain_separated_and_detects_single_byte_tamper" {
+    let body = "# Trana .cedoc\nDistributed open knowledge with embedded 3D CAD and runnable cells."
+    let cid1 = compute_cid(ObjectKind.CeDoc, body)
+    let cid2 = compute_cid(ObjectKind.CeDoc, body)
+    assert(cid1 == cid2)
+    assert(cid1.starts_with("cid:trana-"))
+    // "cid:trana-" (10 chars) + 64 hex chars = 74 bytes
+    assert(cid1.len() == 74)
+
+    // Domain separation: identical body across all 7 ObjectKind variants MUST yield distinct CIDs
+    let c_cad = compute_cid(ObjectKind.Cad3DScene, body)
+    let c_cell = compute_cid(ObjectKind.RunnableCell, body)
+    let c_data = compute_cid(ObjectKind.Dataset, body)
+    let c_vid = compute_cid(ObjectKind.VideoAsset, body)
+    let c_short = compute_cid(ObjectKind.ShortAsset, body)
+    let c_live = compute_cid(ObjectKind.LiveManifest, body)
+    assert(cid1 != c_cad)
+    assert(cid1 != c_cell)
+    assert(cid1 != c_data)
+    assert(cid1 != c_vid)
+    assert(cid1 != c_short)
+    assert(cid1 != c_live)
+    assert(c_vid != c_short)
+
+    // Store & verify rich objects (.cedoc + 3D CAD DAG link + runnable cell + dataset + video + short + live)
+    let store = new_cid_store("debian", "ce-net-main")
+    let doc = put_rich_object(
+        mut store,
+        ObjectKind.CeDoc,
+        "Defab Night Shift Spec",
+        "",
+        "acct:leif",
+        "learn",
+        "ce-net-main",
+        body,
+        ["defab", "cedoc"],
+        [],
+        1798502400,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(doc.cid == cid1)
+    assert(verify_rich_object(doc))
+
+    // Putting identical content again deduplicates cleanly by CID
+    let doc_dup = put_rich_object(
+        mut store,
+        ObjectKind.CeDoc,
+        "Defab Night Shift Spec Duplicate",
+        "",
+        "acct:leif",
+        "learn",
+        "ce-net-main",
+        body,
+        ["defab"],
+        [],
+        1798502410,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(doc_dup.cid == doc.cid)
+    assert(store.objects.len() == 1)
+
+    // Store 3D CAD scene referencing the doc CID
+    let cad = put_rich_object(
+        mut store,
+        ObjectKind.Cad3DScene,
+        "Container Micro-Factory Scene",
+        "model/gltf+json",
+        "acct:leif",
+        "hardware",
+        "ce-net-main",
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"nodes\":[{\"name\":\"press-gear\"}]}",
+        ["3d", "cad", "threejs"],
+        [doc.cid.clone()],
+        1798502420,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(verify_rich_object(cad))
+    assert(store.objects.len() == 2)
+
+    // Tamper 1 byte in body (same byte length: "Trana" -> "Tranz") -> verify MUST fail!
+    let tampered_same_len = RichObject {
+        cid: doc.cid.clone(),
+        kind: doc.kind,
+        title: doc.title.clone(),
+        mime_type: doc.mime_type.clone(),
+        author: doc.author.clone(),
+        space: doc.space.clone(),
+        network: doc.network.clone(),
+        body: "# Tranz .cedoc\nDistributed open knowledge with embedded 3D CAD and runnable cells.",
+        byte_len: doc.byte_len,
+        tags: doc.tags.clone(),
+        parent_cids: doc.parent_cids.clone(),
+        created_at_s: doc.created_at_s,
+    }
+    assert(!verify_rich_object(tampered_same_len))
+
+    // Tamper 1 byte by appending a space -> verify MUST fail!
+    let tampered_extra_byte = RichObject {
+        cid: doc.cid.clone(),
+        kind: doc.kind,
+        title: doc.title.clone(),
+        mime_type: doc.mime_type.clone(),
+        author: doc.author.clone(),
+        space: doc.space.clone(),
+        network: doc.network.clone(),
+        body: "${doc.body} ",
+        byte_len: doc.byte_len + 1,
+        tags: doc.tags.clone(),
+        parent_cids: doc.parent_cids.clone(),
+        created_at_s: doc.created_at_s,
+    }
+    assert(!verify_rich_object(tampered_extra_byte))
+
+    // Peer import MUST reject tampered RichObject fail-closed
+    let peer_store = new_cid_store("foreman-ops-1", "ce-net-main")
+    let rejected = try import_verified_rich_object(mut peer_store, tampered_same_len)
+    assert(rejected.is_err())
+    assert(peer_store.objects.len() == 0)
+
+    // Valid object imports cleanly and second import is idempotent (returns false)
+    let first_imp = import_verified_rich_object(mut peer_store, doc) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(first_imp)
+    let second_imp = import_verified_rich_object(mut peer_store, doc) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(!second_imp)
+    assert(peer_store.objects.len() == 1)
+}
+
+test "all_five_pluggable_rankers_produce_distinct_deterministic_orderings" {
+    let now: u64 = 1798502400
+
+    let candidates: Vec<FeedCandidate> = [
+        FeedCandidate {
+            item_id: "item-newest",
+            cid: compute_cid(ObjectKind.ShortAsset, "fresh-clip-01"),
+            title: "Just Posted 10 Seconds Ago",
+            creator: "acct:newcomer",
+            space: "global",
+            network: "ce-net-main",
+            object_kind: ObjectKind.ShortAsset,
+            tags: ["daily"],
+            created_at_s: now - 10,
+            likes: 2,
+            views: 15,
+            reply_count: 0,
+            creator_trust: 10,
+            learn_mastery_level: 5,
+            citation_count: 0,
+            is_kindly_verified: false,
+        },
+        FeedCandidate {
+            item_id: "item-viral",
+            cid: compute_cid(ObjectKind.VideoAsset, "viral-cinema-07"),
+            title: "Can One Man With a Shovel Beat a Million Robots?",
+            creator: "acct:leif",
+            space: "cinema",
+            network: "ce-net-main",
+            object_kind: ObjectKind.VideoAsset,
+            tags: ["cinema", "defab"],
+            created_at_s: now - 7200,
+            likes: 500,
+            views: 25000,
+            reply_count: 140,
+            creator_trust: 100,
+            learn_mastery_level: 20,
+            citation_count: 1,
+            is_kindly_verified: false,
+        },
+        FeedCandidate {
+            item_id: "item-mastery",
+            cid: compute_cid(ObjectKind.CeDoc, "mastery-guide-blood"),
+            title: "Blood Ownership & Capabilities Deep Guide",
+            creator: "acct:mentor",
+            space: "learn",
+            network: "ce-net-main",
+            object_kind: ObjectKind.CeDoc,
+            tags: ["blood", "learn"],
+            created_at_s: now - 36000,
+            likes: 25,
+            views: 400,
+            reply_count: 8,
+            creator_trust: 60,
+            learn_mastery_level: 60,
+            citation_count: 2,
+            is_kindly_verified: false,
+        },
+        FeedCandidate {
+            item_id: "item-robotics",
+            cid: compute_cid(ObjectKind.Cad3DScene, "ct150-cad-gearbox"),
+            title: "Open-Source 3D Planetary Gearbox CAD",
+            creator: "acct:builder",
+            space: "hardware",
+            network: "ce-net-main",
+            object_kind: ObjectKind.Cad3DScene,
+            tags: ["robotics", "cad", "defab"],
+            created_at_s: now - 86400,
+            likes: 40,
+            views: 600,
+            reply_count: 6,
+            creator_trust: 50,
+            learn_mastery_level: 30,
+            citation_count: 1,
+            is_kindly_verified: false,
+        },
+        FeedCandidate {
+            item_id: "item-research",
+            cid: compute_cid(ObjectKind.Dataset, "orbital-solar-dataset-v1"),
+            title: "Dyson Swarm Thermal & Material Flux Dataset",
+            creator: "acct:kindly",
+            space: "science",
+            network: "ce-net-main",
+            object_kind: ObjectKind.Dataset,
+            tags: ["physics", "energy"],
+            created_at_s: now - 172800,
+            likes: 18,
+            views: 300,
+            reply_count: 12,
+            creator_trust: 95,
+            learn_mastery_level: 10,
+            citation_count: 14,
+            is_kindly_verified: true,
+        },
+    ]
+
+    let ctx = RankerContext {
+        now_s: now,
+        preferred_space: "hardware",
+        focus_topics: ["robotics", "cad"],
+        learner_level: 60,
+    }
+
+    let r_chrono = rank_feed_items(RankerKind.Chronological, candidates, ctx)
+    let r_voted = rank_feed_items(RankerKind.CommunityVoted, candidates, ctx)
+    let r_learn = rank_feed_items(RankerKind.LearnMastery, candidates, ctx)
+    let r_topic = rank_feed_items(RankerKind.TopicCurated, candidates, ctx)
+    let r_research = rank_feed_items(RankerKind.KindlyResearch, candidates, ctx)
+
+    assert(r_chrono.len() == 5)
+    assert(r_voted.len() == 5)
+    assert(r_learn.len() == 5)
+    assert(r_topic.len() == 5)
+    assert(r_research.len() == 5)
+
+    // Each pluggable open-source ranker elects its intended distinct #1 winner
+    assert(r_chrono[0].item_id == "item-newest")
+    assert(r_voted[0].item_id == "item-viral")
+    assert(r_learn[0].item_id == "item-mastery")
+    assert(r_topic[0].item_id == "item-robotics")
+    assert(r_research[0].item_id == "item-research")
+
+    // Verify descending score monotonicity for every ranker
+    for i in 0..4 {
+        assert(r_chrono[i].score >= r_chrono[i + 1].score)
+        assert(r_voted[i].score >= r_voted[i + 1].score)
+        assert(r_learn[i].score >= r_learn[i + 1].score)
+        assert(r_topic[i].score >= r_topic[i + 1].score)
+        assert(r_research[i].score >= r_research[i + 1].score)
+    }
+}
+
+test "multi_peer_gossip_cursor_sync_converges_idempotently_with_out_of_order_replays" {
+    let now: u64 = 1798502400
+    let node_a = new_gossip_log("debian", "ce-net-main")
+    let node_b = new_gossip_log("foreman-ops-1", "school-mesh-1")
+
+    // Node A appends 3 events
+    let cid_a1 = compute_cid(ObjectKind.CeDoc, "doc-a1")
+    let cid_a2 = compute_cid(ObjectKind.VideoAsset, "cinema-07-manifest")
+    let cid_a3 = compute_cid(ObjectKind.RunnableCell, "cell-blood-demo")
+    let _ = append_gossip_event(mut node_a, GossipEventKind.RichObjectPut, "learn", cid_a1, "{\"title\":\"A1\"}", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = append_gossip_event(mut node_a, GossipEventKind.MediaPublished, "cinema", cid_a2, "{\"id\":\"07\"}", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = append_gossip_event(mut node_a, GossipEventKind.RichObjectPut, "code", cid_a3, "{\"cell\":\"demo\"}", now + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Node B appends 2 independent events concurrently
+    let cid_b1 = compute_cid(ObjectKind.CeDoc, "doc-b1")
+    let cid_b2 = compute_cid(ObjectKind.Dataset, "dataset-b2")
+    let _ = append_gossip_event(mut node_b, GossipEventKind.LearnCardPublished, "learn", cid_b1, "{\"title\":\"B1\"}", now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = append_gossip_event(mut node_b, GossipEventKind.TrustVouched, "global", cid_b2, "{\"weight\":50}", now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Paginated cursor pull from A (limit=2) -> batch 1 has 2 events + has_more=true
+    let a_page1 = pull_since_cursor(node_a, 0, 2)
+    assert(a_page1.events.len() == 2)
+    assert(a_page1.next_cursor == 2)
+    assert(a_page1.has_more)
+
+    // Page 2 from cursor 2 -> 1 event + has_more=false
+    let a_page2 = pull_since_cursor(node_a, a_page1.next_cursor, 2)
+    assert(a_page2.events.len() == 1)
+    assert(a_page2.next_cursor == 3)
+    assert(!a_page2.has_more)
+
+    // Deliver OUT OF ORDER to B: page 2 arrives BEFORE page 1!
+    let res_b_p2 = apply_gossip_delta(mut node_b, a_page2, now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res_b_p2.applied == 1)
+    assert(res_b_p2.skipped_duplicates == 0)
+    assert(res_b_p2.new_peer_cursor == 3)
+
+    // Now page 1 arrives late: applies missing 2 events, cursor MUST NOT roll back below 3!
+    let res_b_p1 = apply_gossip_delta(mut node_b, a_page1, now + 11) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res_b_p1.applied == 2)
+    assert(res_b_p1.skipped_duplicates == 0)
+    assert(res_b_p1.new_peer_cursor == 3)
+    assert(get_peer_cursor(node_b, "debian") == 3)
+
+    // Replay page 1 again -> 0 applied, all skipped idempotently!
+    let replay_p1 = apply_gossip_delta(mut node_b, a_page1, now + 12) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(replay_p1.applied == 0)
+    assert(replay_p1.skipped_duplicates == 2)
+
+    // B pushes to A: A MUST apply only B's 2 new events and skip the 3 echoed back from A!
+    let b_all = pull_since_cursor(node_b, get_peer_cursor(node_a, "foreman-ops-1"), 0)
+    assert(b_all.events.len() == 5)
+    let res_a = apply_gossip_delta(mut node_a, b_all, now + 15) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res_a.applied == 2)
+    assert(res_a.skipped_duplicates == 3)
+    assert(res_a.rejected_invalid == 0)
+
+    // Both nodes converged to the exact same 5 distinct events with zero duplicates!
+    assert(node_a.events.len() == 5)
+    assert(node_b.events.len() == 5)
+    assert(node_a.seen_event_ids.len() == 5)
+    assert(node_b.seen_event_ids.len() == 5)
+    for ev in node_a.events {
+        assert(has_seen_event(node_b, ev.event_id))
+    }
+    for ev in node_b.events {
+        assert(has_seen_event(node_a, ev.event_id))
+    }
+
+    // Re-applying full delta from B to A is a complete no-op
+    let res_a_again = apply_gossip_delta(mut node_a, b_all, now + 20) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res_a_again.applied == 0)
+    assert(res_a_again.skipped_duplicates == 5)
+    assert(node_a.events.len() == 5)
+}
+
+test "capability_gates_and_three_node_mesh_cycle_convergence" {
+    let now: u64 = 1798502400
+    let st = seed_universe("debian", "ce-net-main", now)
+    let store = new_cid_store("debian", "ce-net-main")
+
+    // Missing grant MUST fail closed on put_rich_object_authorized
+    let denied_missing = try put_rich_object_authorized(
+        st,
+        mut store,
+        .None,
+        ObjectKind.RunnableCell,
+        "Unauthorized Cell",
+        "",
+        "learn",
+        "pub fn main() -> u8 { 0 }",
+        ["blood"],
+        [],
+        now + 1,
+    )
+    assert(denied_missing.is_err())
+
+    // Read-only onboarding grant lacks Right.MediaPublish -> MUST fail closed
+    let onboarding = make_onboarding_grant("ce-net-main", now)
+    let denied_ro = try put_rich_object_authorized(
+        st,
+        mut store,
+        .Some(onboarding.clone()),
+        ObjectKind.RunnableCell,
+        "No Publish Right",
+        "",
+        "learn",
+        "pub fn main() -> u8 { 0 }",
+        ["blood"],
+        [],
+        now + 2,
+    )
+    assert(denied_ro.is_err())
+
+    // Root grant succeeds and produces verifiable CID object + FeedCandidate
+    let root = make_root_grant("ce-net-main", now)
+    let cell_obj = put_rich_object_authorized(
+        st,
+        mut store,
+        .Some(root.clone()),
+        ObjectKind.RunnableCell,
+        "Blood Gravity Sim Cell",
+        "",
+        "learn",
+        "pub fn main() -> u8 { 0 }",
+        ["blood", "physics"],
+        [],
+        now + 3,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(verify_rich_object(cell_obj))
+    let cand = rich_object_to_candidate(cell_obj, 12, 80, 4, 100, 70, true)
+    assert(cand.cid == cell_obj.cid)
+
+    // 3-node triangle mesh convergence: debian -> foreman-ops-1 -> leif-desk -> debian
+    let log_deb = new_gossip_log("debian", "ce-net-main")
+    let log_ops = new_gossip_log("foreman-ops-1", "ce-net-main")
+    let log_desk = new_gossip_log("leif-desk", "ce-net-main")
+
+    let _ = append_gossip_event(mut log_deb, GossipEventKind.RichObjectPut, "learn", cell_obj.cid, "{\"n\":\"deb\"}", now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = append_gossip_event(mut log_desk, GossipEventKind.MessagePosted, "global", compute_cid(ObjectKind.CeDoc, "desk-msg"), "{\"n\":\"desk\"}", now + 11) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Gossip ingest without Right.FederateSync MUST fail closed
+    let delta_deb = pull_since_cursor(log_deb, 0, 0)
+    let gossip_denied = try apply_gossip_delta_authorized(st, mut log_ops, .Some(onboarding), delta_deb, now + 12)
+    assert(gossip_denied.is_err())
+
+    // Authorized gossip propagation around full 3-node cycle
+    let r1 = apply_gossip_delta_authorized(st, mut log_ops, .Some(root.clone()), delta_deb, now + 13) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r1.applied == 1)
+
+    let delta_ops = pull_since_cursor(log_ops, 0, 0)
+    let r2 = apply_gossip_delta_authorized(st, mut log_desk, .Some(root.clone()), delta_ops, now + 14) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r2.applied == 1)
+    assert(log_desk.events.len() == 2)
+
+    let delta_desk = pull_since_cursor(log_desk, 0, 0)
+    let r3 = apply_gossip_delta_authorized(st, mut log_deb, .Some(root), delta_desk, now + 15) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    // debian skips its own echoed event and applies only leif-desk's event!
+    assert(r3.applied == 1)
+    assert(r3.skipped_duplicates == 1)
+    assert(log_deb.events.len() == 2)
+}
