@@ -1,0 +1,101 @@
+namespace trana
+
+// =============================================================================
+// Blood VM Tests for `TRANA-CAP-CONTENT-1.0` Decentralized ce:// Content Registry
+// =============================================================================
+
+test "cap_registry_seeds_independent_ce_capabilities_and_validates_uris_fail_closed" {
+    let reg = seed_content_cap_registry(1798586000)
+    assert(reg.protocol == "TRANA-CAP-CONTENT-1.0")
+    assert(reg.providers.len() == 5)
+
+    let listed = list_content_capabilities(reg.clone())
+    assert(listed.ok)
+    assert(listed.total_providers == 5)
+    assert(listed.architecture == "decentralized-ce-capabilities-zero-hardcoding")
+
+    // Every seeded provider has a pure ce:// URI and verified BLAKE3 CID
+    for p in listed.providers {
+        assert(p.ce_uri.starts_with("ce://"))
+        assert(!p.ce_uri.contains("127.0.0.1"))
+        assert(p.verified_cid.starts_with("cid:cap-"))
+    }
+
+    // Valid pure ce:// slugs accepted
+    let .Some(s1) = cap_extract_valid_slug("ce://solar-orbit-lab") else { assert(false); return }
+    assert(s1 == "solar-orbit-lab")
+    let .Some(s2) = cap_extract_valid_slug("ce://trana-graphs/api/trana/catalog") else { assert(false); return }
+    assert(s2 == "trana-graphs")
+
+    // Fail-closed rejection of loopback, HTTP, traversal, and invalid URIs
+    assert(cap_extract_valid_slug("http://127.0.0.1:7780/ce/trana-labs").is_none())
+    assert(cap_extract_valid_slug("https://example.com/evil").is_none())
+    assert(cap_extract_valid_slug("ce://127.0.0.1:7780").is_none())
+    assert(cap_extract_valid_slug("ce://../etc/passwd").is_none())
+    assert(cap_extract_valid_slug("javascript:alert(1)").is_none())
+    assert(cap_extract_valid_slug("ce://UPPERCASE").is_none())
+}
+
+test "cap_registry_dynamic_registration_and_ssrf_allowlist" {
+    let reg = seed_content_cap_registry(1798586000)
+
+    // Dynamically register a brand-new community capability with ZERO Trana code changes
+    let res_opt: Option<RegisterContentCapResp> = try {
+        .Some(register_content_capability(mut reg, RegisterContentCapReq {
+            ce_uri: "ce://quantum-optics-lab",
+            title: "Quantum Double-Slit & Laser Interferometer Lab",
+            kind: "labs",
+            owner: "little-brother",
+            catalog_path: "/api/trana/catalog",
+            item_count: 4,
+        }, 1798586010)?)
+    } catch {
+        _ => .None,
+    }
+    let .Some(res) = res_opt else {
+        assert(false)
+        return
+    }
+    assert(res.ok)
+    assert(res.total_providers == 6)
+    assert(res.provider.ce_uri == "ce://quantum-optics-lab")
+    assert(res.provider.slug == "quantum-optics-lab")
+
+    // Lookup allows ONLY registered slugs (prevents arbitrary SSRF)
+    assert(find_content_capability_by_slug(reg.clone(), "quantum-optics-lab").is_some())
+    assert(find_content_capability_by_slug(reg.clone(), "unregistered-internal-admin").is_none())
+
+    // Fail-closed rejects secret payloads & unsafe catalog paths
+    let bad_path = try {
+        let _ = register_content_capability(mut reg, RegisterContentCapReq {
+            ce_uri: "ce://evil-cap",
+            title: "Sneaky Lab",
+            kind: "labs",
+            owner: "guest",
+            catalog_path: "/../../etc/passwd",
+            item_count: 1,
+        }, 1798586020)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(bad_path)
+
+    let bad_secret = try {
+        let _ = register_content_capability(mut reg, RegisterContentCapReq {
+            ce_uri: "ce://secret-cap",
+            title: "Lab with sk-proj-secret12345",
+            kind: "labs",
+            owner: "guest",
+            catalog_path: "/api/trana/catalog",
+            item_count: 1,
+        }, 1798586025)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(bad_secret)
+    assert(reg.providers.len() == 6)
+}

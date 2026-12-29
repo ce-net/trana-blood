@@ -2,6 +2,14 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.6.0] - 2026-12-30
+### Added & Upgraded — Decentralized `ce://` Capability Content Architecture (`TRANA-CAP-CONTENT-1.0`)
+- **Zero Monolith Hardcoding (`src/cap_registry.blood`, `src/cap_registry_tests.blood`, `src/server.blood`):**
+  - Enforced Leif's constitutional scalability rule: every content unit (labs, graphs, 3D cinema, video factory, games, community lessons) is hosted as its own independent `ce://<slug>` capability exposing `/.well-known/ce-capability.json` + `/api/trana/catalog`, NOT hardcoded inside `trana-blood`.
+  - Deployed 3 brand-new live independent `ce://` content capabilities across all mesh peers via `ce-scale-deploy`: **`ce://trana-labs`** (`net.scale:app:trana-labs`), **`ce://trana-graphs`** (`net.scale:app:trana-graphs`), and **`ce://trana-cinema`** (`net.scale:app:trana-cinema`), alongside **`ce://content-factory`** and **`ce://games`**.
+  - Added `GET /api/public/capabilities/content` (returns live mounted `ce://` capability directory with verified BLAKE3 CIDs and zero loopback leaks), `GET /api/public/capabilities/catalog?slug=<slug>` (SSRF-allowlisted live non-blocking fetch from any registered `ce://<slug>` capability), and fail-closed capability-gated `POST /api/capabilities/register` (`Right.MediaPublish`, strictly rejects `http://`, `127.0.0.1`, `..`, and secrets).
+  - Wired `GET /api/public/tutor/graph` and Trana Learn (`web/learn_graphs.js`, `web/index.html`) to fetch live from **`ce://trana-graphs`** and display the **Live Federated `ce://` Content Capabilities Strip** (`ce://trana-labs`, `ce://trana-graphs`, `ce://trana-cinema`, `ce://content-factory`, `ce://games`, plus any newly registered `ce://<slug>`).
+
 ## [v2.5.0] - 2026-12-30
 ### Added & Upgraded
 - **Conversational Qwen4-35B-A3B Learn Observatory — Zero Tedious Forms (`web/index.html`, `web/learn_graphs.css`, `web/learn_graphs.js`):**

@@ -275,7 +275,7 @@
       detail.innerHTML =
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
           '<strong>' + esc(title) + '</strong>' +
-          '<span class="pill mono">' + esc(cur.domain) + ' · ' + esc(cur.graph_preset) + '</span>' +
+          '<span class="pill mono">' + esc(cur.host_cap || 'ce://trana-graphs') + ' · ' + esc(cur.domain) + '</span>' +
         '</div>' +
         '<div class="muted">' + esc(desc) + '</div>' +
         '<div class="btn-row">' +
@@ -684,13 +684,34 @@
   }
 
   async function loadGraph() {
+    // Prefer dynamic federated capability catalog `ce://trana-graphs` (zero hardcoding!), fallback to `/api/public/tutor/graph`
+    var urls = ['./api/public/capabilities/catalog?slug=trana-graphs', './api/public/tutor/graph'];
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var r = await fetch(urls[i], { cache: 'no-store' });
+        var d = await r.json();
+        if (d && d.ok && Array.isArray(d.nodes) && d.nodes.length) {
+          state.graph = { nodes: d.nodes, edges: d.edges || [] };
+          renderKnowledgeGraph();
+          renderMasteryRadar();
+          return;
+        }
+      } catch (_) {}
+    }
+  }
+
+  async function loadCapabilities() {
+    var box = document.getElementById('lg-caps-chips');
+    if (!box) return;
     try {
-      var r = await fetch('./api/public/tutor/graph', { cache: 'no-store' });
+      var r = await fetch('./api/public/capabilities/content', { cache: 'no-store' });
       var d = await r.json();
-      if (d && d.ok && Array.isArray(d.nodes)) {
-        state.graph = { nodes: d.nodes, edges: d.edges || [] };
-        renderKnowledgeGraph();
-        renderMasteryRadar();
+      if (d && d.ok && Array.isArray(d.providers)) {
+        box.innerHTML = d.providers.map(function (p) {
+          return '<a class="cap-host-pill" href="' + esc(p.ce_uri) + '" title="' + esc(p.title + ' (' + p.protocol + ')') + '">' +
+            '<span class="cap-host-dot"></span><span>' + esc(p.ce_uri) + '</span>' +
+            '<span class="muted">· ' + esc(p.kind) + '</span></a>';
+        }).join('');
       }
     } catch (_) {}
   }
@@ -727,6 +748,7 @@
     drawPlot();
     renderMasteryRadar();
     loadGraph();
+    loadCapabilities();
     loadRequests();
 
     var form = document.getElementById('lg-omnibox-form');

@@ -190,6 +190,42 @@
   font-size: 13px;
 }
 
+.learn-caps-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cap-host-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--ground);
+  color: var(--ink);
+  font: 600 11px/1.2 var(--mono);
+  text-decoration: none;
+}
+
+.cap-host-pill:hover {
+  border-color: var(--amber);
+  color: var(--obs-accent-ink, var(--amber));
+}
+
+.cap-host-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
 /* 02 · Interactive Visual Observatory Grid */
 .learn-viz-grid {
   display: grid;

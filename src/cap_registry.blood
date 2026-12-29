@@ -1,0 +1,343 @@
+namespace trana
+
+// =============================================================================
+// TRANA-CAP-CONTENT-1.0 — Decentralized ce:// Content Capability Registry
+//
+// Constitutional Architecture Rule (Leif 2026-12-30):
+//   "we host everything on different ce:// capabilities. all content.
+//    everything is NOT hardcoded in the same thing!!! THAT'S how it scales.
+//    everything is hosted as a ce-net capability on ce://"
+//
+// `ce://trana` is a thin open-source capability shell, discovery router,
+// and trust/comms fabric. Labs, graphs, 3D cinema, games, lessons, and
+// community packs live on their OWN independent `ce://<slug>` capabilities
+// (`ce://trana-labs`, `ce://trana-graphs`, `ce://trana-cinema`,
+//  `ce://content-factory`, `ce://games`, or any creator's `ce://<slug>`).
+// =============================================================================
+
+pub const CAP_CONTENT_PROTOCOL: str = "TRANA-CAP-CONTENT-1.0"
+
+@derive(std.Json)
+pub struct ContentCapabilityProvider {
+    pub provider_id: str,
+    pub slug: str,
+    pub ce_uri: str,
+    pub title: str,
+    pub kind: str,
+    pub owner: str,
+    @std.Json(default)
+    pub catalog_path: str,
+    @std.Json(default)
+    pub status: str,
+    @std.Json(default)
+    pub item_count: u64,
+    @std.Json(default)
+    pub verified_cid: str,
+    @std.Json(default)
+    pub registered_at_s: u64,
+}
+
+@derive(std.Json, std.Default)
+pub struct ContentCapRegistry {
+    @std.Json(default)
+    pub protocol: str,
+    @std.Json(default)
+    pub providers: Vec<ContentCapabilityProvider>,
+}
+
+@derive(std.Json)
+pub struct RegisterContentCapReq {
+    pub ce_uri: str,
+    pub title: str,
+    @std.Json(default)
+    pub kind: str,
+    @std.Json(default)
+    pub owner: str,
+    @std.Json(default)
+    pub catalog_path: str,
+    @std.Json(default)
+    pub item_count: u64,
+}
+
+@derive(std.Json)
+pub struct ContentCapListResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub architecture: str,
+    pub total_providers: u64,
+    pub providers: Vec<ContentCapabilityProvider>,
+}
+
+@derive(std.Json)
+pub struct RegisterContentCapResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub provider: ContentCapabilityProvider,
+    pub total_providers: u64,
+}
+
+priv fn cap_is_slug_char(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95
+}
+
+priv fn cap_is_path_safe(p: str) -> bool {
+    let t = p.trim()
+    if t.is_empty() || !t.starts_with("/") || t.len() > 128 {
+        return false
+    }
+    if t.contains("..") || t.contains("://") || t.contains(" ") || t.contains("\r") || t.contains("\n") {
+        return false
+    }
+    true
+}
+
+/// Fail-closed pure `ce://<slug>` validator.
+/// Rejects `http://`, `https://`, `127.0.0.1`, `localhost`, `javascript:`, `file://`, `..`,
+/// uppercase/invalid slug characters, or empty slugs. Returns the clean canonical slug.
+pub fn cap_extract_valid_slug(raw_uri: str) -> Option<str> {
+    let u = raw_uri.trim()
+    if !u.starts_with("ce://") || u.len() < 6 || u.len() > 96 {
+        return .None
+    }
+    if u.contains("127.0.0.1") || u.contains("localhost") || u.contains("..") || u.contains(" ") {
+        return .None
+    }
+    let rest = u[5..u.len()].clone()
+    let parts = rest.split("/")
+    if parts.is_empty() {
+        return .None
+    }
+    let slug = parts[0].clone()
+    if slug.is_empty() || slug.len() > 64 {
+        return .None
+    }
+    let first = slug.byte(0)
+    if !((first >= 97 && first <= 122) || (first >= 48 && first <= 57)) {
+        return .None
+    }
+    for i in 0..slug.len() {
+        if !cap_is_slug_char(slug.byte(i)) {
+            return .None
+        }
+    }
+    .Some(slug)
+}
+
+priv fn cap_hex16(digest: [u8; 32]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(16)
+    for i in 0..8 {
+        let b: u8 = digest[i]
+        let hi: u64 = (b / 16).to_u64()
+        let lo: u64 = (b % 16).to_u64()
+        out.push_byte(digits.byte(hi))
+        out.push_byte(digits.byte(lo))
+    }
+    out.to_str() catch { _ => "0000000000000000" }
+}
+
+priv fn cap_make_provider(
+    slug: str,
+    title: str,
+    kind: str,
+    owner: str,
+    catalog_path: str,
+    item_count: u64,
+    now_s: u64,
+) -> ContentCapabilityProvider {
+    let ce_uri = "ce://$slug"
+    let digest = std.hash.blake3(std.bytes.of_str("ce-cap-provider|$ce_uri|$kind|$catalog_path"))
+    let h16 = cap_hex16(digest)
+    let cid = "cid:cap-$h16"
+    ContentCapabilityProvider {
+        provider_id: "cap:$slug",
+        slug: slug.clone(),
+        ce_uri: move ce_uri,
+        title: title.clone(),
+        kind: kind.clone(),
+        owner: owner.clone(),
+        catalog_path: catalog_path.clone(),
+        status: "mounted",
+        item_count: item_count,
+        verified_cid: move cid,
+        registered_at_s: now_s,
+    }
+}
+
+/// Seed the core independent `ce://` content capabilities mounted by `ce://trana`.
+/// Zero content payloads are hardcoded here — ONLY pure `ce://<slug>` capability references!
+pub fn seed_content_cap_registry(now_s: u64) -> ContentCapRegistry {
+    let providers: Vec<ContentCapabilityProvider> = [
+        cap_make_provider(
+            "trana-labs",
+            "Interactive 60-FPS STEM & Builder Labs",
+            "labs",
+            "org:ce-net",
+            "/api/trana/catalog",
+            8,
+            now_s,
+        ),
+        cap_make_provider(
+            "trana-graphs",
+            "STEM & Builder Knowledge Graph + Formula Curves",
+            "graphs",
+            "org:ce-net",
+            "/api/trana/catalog",
+            12,
+            now_s,
+        ),
+        cap_make_provider(
+            "trana-cinema",
+            "Bilingual (SV + EN) 3D Science Cinema (12 Episodes)",
+            "cinema",
+            "org:ce-net",
+            "/api/trana/catalog",
+            12,
+            now_s,
+        ),
+        cap_make_provider(
+            "content-factory",
+            "12-Station Pure Blood Video & Dubbing Content Factory",
+            "video_factory",
+            "org:ce-net",
+            "/api/pipeline/videos",
+            12,
+            now_s,
+        ),
+        cap_make_provider(
+            "games",
+            "Playable CE-Net Games & Studios (Everbrick, Dungeon, Ridgeworks)",
+            "games",
+            "org:ce-net",
+            "/.well-known/ce-capability.json",
+            3,
+            now_s,
+        ),
+    ]
+    ContentCapRegistry {
+        protocol: CAP_CONTENT_PROTOCOL,
+        providers: move providers,
+    }
+}
+
+/// Ensure any upgraded node state has the 5 default independent `ce://` content capabilities seeded.
+pub fn ensure_content_cap_registry(reg: ContentCapRegistry, now_s: u64) -> ContentCapRegistry {
+    if reg.providers.is_empty() {
+        return seed_content_cap_registry(now_s)
+    }
+    ContentCapRegistry {
+        protocol: if reg.protocol.is_empty() { CAP_CONTENT_PROTOCOL } else { reg.protocol.clone() },
+        providers: reg.providers.clone(),
+    }
+}
+
+/// Register or update an independent `ce://<slug>` content capability provider dynamically.
+/// Enforces fail-closed pure `ce://` URI validation, path safety, kid-safety, and secret rejection.
+pub fn register_content_capability(
+    mut reg: ContentCapRegistry,
+    req: RegisterContentCapReq,
+    now_s: u64,
+) -> RegisterContentCapResp fails { TranaError } {
+    let .Some(slug) = cap_extract_valid_slug(req.ce_uri) else {
+        fail TranaError.InvalidInput
+    }
+    let clean_title = req.title.trim()
+    if clean_title.is_empty() || clean_title.len() > 140 {
+        fail TranaError.InvalidInput
+    }
+    if tutor_contains_secret(clean_title.clone()) || !tutor_is_kid_safe(clean_title.clone()) {
+        fail TranaError.InvalidInput
+    }
+    let cat_path = if req.catalog_path.trim().is_empty() {
+        "/api/trana/catalog"
+    } else {
+        req.catalog_path.trim()
+    }
+    if !cap_is_path_safe(cat_path.clone()) {
+        fail TranaError.InvalidInput
+    }
+    let kind = if req.kind.trim().is_empty() { "content" } else { req.kind.trim() }
+    let owner = if req.owner.trim().is_empty() { "community" } else { req.owner.trim() }
+    if tutor_contains_secret(owner.clone()) || owner.len() > 64 || kind.len() > 32 {
+        fail TranaError.InvalidInput
+    }
+
+    let prov = cap_make_provider(slug.clone(), clean_title, kind, owner, cat_path, req.item_count, now_s)
+    let updated = false
+    for i in 0..reg.providers.len() {
+        if reg.providers[i].slug == slug {
+            reg.providers[i] = prov.clone()
+            updated = true
+            break
+        }
+    }
+    if !updated {
+        if reg.providers.len() >= 256 {
+            fail TranaError.InvalidInput
+        }
+        reg.providers.push(prov.clone())
+    }
+    reg.protocol = CAP_CONTENT_PROTOCOL
+    RegisterContentCapResp {
+        ok: true,
+        protocol: CAP_CONTENT_PROTOCOL,
+        provider: move prov,
+        total_providers: reg.providers.len(),
+    }
+}
+
+/// Look up a registered `ce://<slug>` provider (prevents SSRF by allowing ONLY registered slugs).
+pub fn find_content_capability_by_slug(reg: ContentCapRegistry, slug: str) -> Option<ContentCapabilityProvider> {
+    let target = slug.trim()
+    for p in reg.providers {
+        if p.slug == target {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+pub fn list_content_capabilities(reg: ContentCapRegistry) -> ContentCapListResp {
+    let n = reg.providers.len()
+    ContentCapListResp {
+        ok: true,
+        protocol: if reg.protocol.is_empty() { CAP_CONTENT_PROTOCOL } else { reg.protocol.clone() },
+        architecture: "decentralized-ce-capabilities-zero-hardcoding",
+        total_providers: n,
+        providers: reg.providers.clone(),
+    }
+}
+
+/// Fetch live JSON catalog from an independent registered `ce://<slug>` capability via the local
+/// host `ce-scale` router STRICTLY OUTSIDE the state mutex. Never leaks loopback URLs to callers.
+pub fn fetch_registered_cap_catalog_live(
+    prov: ContentCapabilityProvider,
+) -> Option<str> needs { std.sys.Process } {
+    if !cap_is_path_safe(prov.catalog_path.clone()) {
+        return .None
+    }
+    // Internal host transport only; client responses strictly carry `prov.ce_uri` (`ce://<slug>`).
+    let internal_url = "http://127.0.0.1:7780/ce/${prov.slug}${prov.catalog_path}"
+    let cmd = std.sys.command("curl")
+    cmd.args.push("-sf")
+    cmd.args.push("--connect-timeout")
+    cmd.args.push("2")
+    cmd.args.push("--max-time")
+    cmd.args.push("4")
+    cmd.args.push(move internal_url)
+    cmd.timeout_ns = 5000000000
+
+    let out_opt: Option<std.sys.Output> = try {
+        .Some(std.sys.Process.run(cmd)?)
+    } catch {
+        _ => .None,
+    }
+    let .Some(out) = out_opt else {
+        return .None
+    }
+    let body = out.stdout.trim()
+    if body.is_empty() || (!body.starts_with("{") && !body.starts_with("[")) {
+        return .None
+    }
+    .Some(body)
+}

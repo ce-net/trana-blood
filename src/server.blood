@@ -500,6 +500,8 @@ pub struct TranaNodeState {
     pub content_engine: ContentEngineState,
     pub dub_catalog: DubCatalogState,
     pub tutor_state: TutorState,
+    @std.Json(default)
+    pub content_caps: ContentCapRegistry,
 }
 
 priv struct ServerBox {
@@ -934,6 +936,7 @@ pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSta
         content_engine: seed_content_engine(network_id, now_s),
         dub_catalog: seed_dub_catalog(now_s),
         tutor_state: seed_tutor_state(),
+        content_caps: seed_content_cap_registry(now_s),
     }
     ensure_v21_enhancements(mut ns, now_s)
     ensure_v22_org_groups(mut ns, now_s)
@@ -1006,12 +1009,13 @@ priv fn ensure_science_cinema_dubs(mut cat: DubCatalogState, st: TranaState, now
 /// Idempotently upgrade any node state to v2.4.0: adds 4 Real Physics & Chemistry Labs,
 /// 6 bilingual (SV + EN) 3D Cinema episodes (13..18), 4 Science Quests, and full SV/EN dub catalog.
 pub fn ensure_v24_state(mut ns: TranaNodeState, now_s: u64) {
-    ns.core.version = "2.5.0"
+    ns.core.version = "2.6.0"
     upgrade_content_engine_v24(mut ns.content_engine, ns.core.network_id.clone(), now_s)
     if ns.dub_catalog.manifests.is_empty() {
         ns.dub_catalog = seed_dub_catalog(now_s)
     }
     ensure_science_cinema_dubs(mut ns.dub_catalog, ns.core, now_s)
+    ns.content_caps = ensure_content_cap_registry(ns.content_caps, now_s)
 }
 
 /// Decode persisted JSON state supporting zero-loss migration from v2.1.0 / v2.2.0 / v2.3.0 -> v2.4.0.
@@ -1046,6 +1050,7 @@ pub fn decode_node_state_with_migration(
                 content_engine: move v23.content_engine,
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
+                content_caps: seed_content_cap_registry(now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1069,6 +1074,7 @@ pub fn decode_node_state_with_migration(
                 content_engine: seed_content_engine(network_id, now_s),
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
+                content_caps: seed_content_cap_registry(now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1092,6 +1098,7 @@ pub fn decode_node_state_with_migration(
                 content_engine: seed_content_engine(network_id, now_s),
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
+                content_caps: seed_content_cap_registry(now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1389,7 +1396,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.5.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1514,7 +1521,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.5.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1936,9 +1943,6 @@ priv fn try_handle_lockfree_request(
             let topics_resp = TutorTopicsResp { ok: true, topics: list_tutor_topics() }
             return .Some(json_ok(std.json.encode(topics_resp)))
         }
-        if method == "GET" && path == "/api/public/tutor/graph" {
-            return .Some(json_ok(std.json.encode(tutor_build_knowledge_graph())))
-        }
         if method == "GET" && path == "/api/rust-cells" {
             let cached_json = std.sync.Shared.with_mutex(rust_cache) { c =>
                 c.cached_json.clone()
@@ -2243,6 +2247,27 @@ priv fn handle_stateful_api_request(
         }
         let snap = std.json.encode(ns)
         return ok_with_snap(json_ok(std.json.encode(man)), move snap)
+    }
+
+    // GET /api/public/capabilities/content — Decentralized ce:// content capability directory (zero hardcoding!)
+    if method == "GET" && path == "/api/public/capabilities/content" {
+        return ok_no_snap(json_ok(std.json.encode(list_content_capabilities(ns.content_caps))))
+    }
+
+    // POST /api/capabilities/register — Fail-closed (`Right.MediaPublish`) dynamic registration of any ce://<slug> content capability
+    if method == "POST" && path == "/api/capabilities/register" {
+        let g = find_grant_by_id(ns.core, hdr_grant_id)
+        authorize(ns.core, g, Right.MediaPublish, "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "capability registration requires valid Right.MediaPublish grant"))
+        }
+        let req = std.json.decode<RegisterContentCapReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid capability registration json"))
+        }
+        let resp = register_content_capability(mut ns.content_caps, req, now_s) catch {
+            e => return ok_no_snap(json_err("400 Bad Request", err_name(e), "invalid ce:// capability URI, path, or secret rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
     }
 
     // GET /api/public/tutor/topics — Real Physics, Chemistry & STEM topics (also works in pure VM tests)
@@ -3265,6 +3290,33 @@ priv fn try_handle_tutor_request(
         }
     }
 
+    if path == "/api/public/tutor/graph" && method == "GET" {
+        // Fetch LIVE from the independent `ce://trana-graphs` capability strictly outside mutex (zero hardcoding!)
+        let prov_opt = std.sync.Shared.with_mutex(shared_state) { sbox =>
+            find_content_capability_by_slug(sbox.ns.content_caps, "trana-graphs")
+        }
+        if prov_opt is .Some(prov) {
+            if fetch_registered_cap_catalog_live(prov) is .Some(live_json) {
+                return .Some(json_ok(live_json))
+            }
+        }
+        return .Some(json_ok(std.json.encode(tutor_build_knowledge_graph())))
+    }
+
+    if path == "/api/public/capabilities/catalog" && method == "GET" {
+        let slug = parse_query_param(raw_path, "slug")
+        let prov_opt = std.sync.Shared.with_mutex(shared_state) { sbox =>
+            find_content_capability_by_slug(sbox.ns.content_caps, slug)
+        }
+        let .Some(prov) = prov_opt else {
+            return .Some(json_err("404 Not Found", "CapabilityNotRegistered", "requested ce:// capability slug is not registered"))
+        }
+        if fetch_registered_cap_catalog_live(prov.clone()) is .Some(live_json) {
+            return .Some(json_ok(live_json))
+        }
+        return .Some(json_err("503 Service Unavailable", "CapabilityUnreachable", "registered ce:// capability did not answer"))
+    }
+
     if path == "/api/public/tutor/requests" && method == "GET" {
         let resp_bytes = std.sync.Shared.with_mutex(shared_state) { sbox =>
             json_ok(std.json.encode(tutor_list_feature_requests(sbox.ns.tutor_state)))
@@ -3473,7 +3525,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.5.0 concurrent (16 workers + Qwen4-35B Conversational Learn + Live Graphs + AI-to-Team Bridge + 12 SV/EN 3D cinema) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.6.0 federated capability shell (16 workers + TRANA-CAP-CONTENT-1.0 live ce:// capabilities + Qwen4-35B + AI-to-Team Bridge) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)
