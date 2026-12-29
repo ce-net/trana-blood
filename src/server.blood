@@ -1006,7 +1006,7 @@ priv fn ensure_science_cinema_dubs(mut cat: DubCatalogState, st: TranaState, now
 /// Idempotently upgrade any node state to v2.4.0: adds 4 Real Physics & Chemistry Labs,
 /// 6 bilingual (SV + EN) 3D Cinema episodes (13..18), 4 Science Quests, and full SV/EN dub catalog.
 pub fn ensure_v24_state(mut ns: TranaNodeState, now_s: u64) {
-    ns.core.version = "2.4.1"
+    ns.core.version = "2.5.0"
     upgrade_content_engine_v24(mut ns.content_engine, ns.core.network_id.clone(), now_s)
     if ns.dub_catalog.manifests.is_empty() {
         ns.dub_catalog = seed_dub_catalog(now_s)
@@ -1389,7 +1389,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.5.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1514,7 +1514,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.5.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1868,6 +1868,12 @@ priv fn try_handle_static_request(
         if path == "/ipad_tutor.css" || path == "/assets/ipad_tutor.css" {
             return .Some(serve_static_file(web_dir, "ipad_tutor.css", "text/css; charset=utf-8", is_head))
         }
+        if path == "/learn_graphs.js" || path == "/assets/learn_graphs.js" {
+            return .Some(serve_static_file(web_dir, "learn_graphs.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/learn_graphs.css" || path == "/assets/learn_graphs.css" {
+            return .Some(serve_static_file(web_dir, "learn_graphs.css", "text/css; charset=utf-8", is_head))
+        }
         if path == "/manifest.webmanifest" || path == "/assets/manifest.webmanifest" {
             return .Some(serve_static_file(web_dir, "manifest.webmanifest", "application/manifest+json; charset=utf-8", is_head))
         }
@@ -1929,6 +1935,9 @@ priv fn try_handle_lockfree_request(
         if method == "GET" && path == "/api/public/tutor/topics" {
             let topics_resp = TutorTopicsResp { ok: true, topics: list_tutor_topics() }
             return .Some(json_ok(std.json.encode(topics_resp)))
+        }
+        if method == "GET" && path == "/api/public/tutor/graph" {
+            return .Some(json_ok(std.json.encode(tutor_build_knowledge_graph())))
         }
         if method == "GET" && path == "/api/rust-cells" {
             let cached_json = std.sync.Shared.with_mutex(rust_cache) { c =>
@@ -3256,6 +3265,61 @@ priv fn try_handle_tutor_request(
         }
     }
 
+    if path == "/api/public/tutor/requests" && method == "GET" {
+        let resp_bytes = std.sync.Shared.with_mutex(shared_state) { sbox =>
+            json_ok(std.json.encode(tutor_list_feature_requests(sbox.ns.tutor_state)))
+        }
+        return .Some(move resp_bytes)
+    }
+
+    if path == "/api/public/tutor/request-feature" {
+        let req = if method == "POST" {
+            let body_str = std.text.from_utf8(parsed.body_bytes.clone()) catch {
+                std.Malformed { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid utf8 feature request json")),
+            }
+            std.json.decode<FeatureRequestReq>(body_str) catch {
+                std.json.Bad { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid feature request json")),
+            }
+        } else {
+            FeatureRequestReq {
+                learner_id: parse_query_param(raw_path, "learner_id"),
+                title: parse_query_param(raw_path, "title"),
+                detail: parse_query_param(raw_path, "detail"),
+                category: parse_query_param(raw_path, "category"),
+                lang: parse_query_param(raw_path, "lang"),
+            }
+        }
+        let resp_bytes = std.sync.Shared.with_mutex(shared_state) { mut sbox =>
+            if !sbox.ns.public_gate.public_enabled {
+                return json_err("403 Forbidden", "PublicGateDisabled", "public requests paused by trana.public:off")
+            }
+            sbox.req_tick += 1
+            let ts = now_secs(sbox.req_tick)
+            let created = tutor_submit_feature_request(mut sbox.ns.tutor_state, req, ts) catch {
+                e => return json_err(auth_err_status(e), err_name(e), "feature request rejected (invalid or secret-scrubbed)")
+            }
+            // Mirror sanitized user idea into internal team room `room:ce-net-5` so ceo & agents see it immediately!
+            let det_part = if created.request.detail.is_empty() { "" } else { " — ${created.request.detail}" }
+            let note_text = "[TRANA-USER-IDEA untrusted] (${created.request.category}) ${created.request.title}${det_part} [by ${created.request.learner_id} · ${created.request.req_id}]"
+            sbox.ns.core.messages.push(Message {
+                msg_id: "msg-req-${created.request.req_id}",
+                room_id: "room:ce-net-5",
+                space: "ce-net",
+                network: sbox.ns.core.network_id.clone(),
+                author: "trana-ai-bridge",
+                text: move note_text,
+                reply_to: "",
+                media_cid: "",
+                voice_cid: "",
+                client_msg_id: created.request.req_id.clone(),
+                created_at_s: ts,
+            })
+            write_snapshot_file(state_path, std.json.encode(sbox.ns))
+            json_ok(std.json.encode(created))
+        }
+        return .Some(move resp_bytes)
+    }
+
     if path == "/api/public/tutor/chat" {
         let req = if method == "POST" {
             let body_str = std.text.from_utf8(parsed.body_bytes.clone()) catch {
@@ -3409,7 +3473,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.4.1 concurrent (16 workers + Qwen4-35B tutor + real physics/chem labs + 12 SV/EN 3D cinema + Astra Observatory UI + 5/5 rust-cells) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.5.0 concurrent (16 workers + Qwen4-35B Conversational Learn + Live Graphs + AI-to-Team Bridge + 12 SV/EN 3D cinema) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)

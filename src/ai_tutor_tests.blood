@@ -388,3 +388,80 @@ test "tutor_state_json_roundtrip" {
     assert(minimal_req.learner_id.is_empty())
     assert(!minimal_req.use_live_llm)
 }
+
+test "tutor_knowledge_graph_and_presets" {
+    let g = tutor_build_knowledge_graph()
+    assert(g.ok)
+    assert(g.nodes.len() == 12)
+    assert(g.edges.len() == 15)
+    for n in g.nodes {
+        assert(!n.id.is_empty())
+        assert(!n.label.is_empty())
+        assert(!n.label_sv.is_empty())
+        assert(!n.lab_id.is_empty())
+        assert(!n.graph_preset.is_empty())
+    }
+    assert(tutor_recommend_graph_preset("chemistry-reactions-ph", "Why is pH 2 acidic?") == "titration")
+    assert(tutor_recommend_graph_preset("physics-electricity-ohm", "How does Ohm V=IR work?") == "ohm")
+    assert(tutor_recommend_graph_preset("chemistry-atoms-bonds", "Explain Boltzmann temperature") == "boltzmann")
+    assert(tutor_recommend_graph_preset("ai-math-ml", "How does gradient descent work?") == "neural")
+    assert(tutor_recommend_graph_preset("economics-unit-math", "Show founder unit economics") == "compound")
+    assert(tutor_recommend_graph_preset("physics-newton-energy", "Launch projectile angle") == "projectile")
+}
+
+test "tutor_feature_request_bridge_and_secret_rejection" {
+    let ts = seed_tutor_state()
+
+    // 1. Valid learner feature request routes cleanly to our team
+    let ok_res: Option<FeatureRequestResp> = try {
+        .Some(tutor_submit_feature_request(mut ts, FeatureRequestReq {
+            learner_id: "little-brother",
+            title: "Add a 3D solar system orbital gravity sandbox",
+            detail: "Let me change Jupiter mass and watch orbits curve in real time",
+            category: "lab",
+            lang: "sv",
+        }, 1798585000)?)
+    } catch {
+        _ => .None,
+    }
+    let .Some(resp) = ok_res else {
+        assert(false)
+        return
+    }
+    assert(resp.ok)
+    assert(resp.total_requests == 1)
+    assert(resp.request.req_id.starts_with("req-"))
+    assert(resp.request.category == "lab")
+    assert(resp.request.status == "queued_for_team")
+    assert(resp.request.routed_to.contains("room:ce-net-5"))
+
+    let listed = tutor_list_feature_requests(ts)
+    assert(listed.ok)
+    assert(listed.total == 1)
+    assert(listed.requests[0].title == "Add a 3D solar system orbital gravity sandbox")
+
+    // 2. Fail-closed secret rejection blocks API keys & private keys
+    let bad_secret = try {
+        let _ = tutor_submit_feature_request(mut ts, FeatureRequestReq {
+            learner_id: "attacker",
+            title: "Add sk-proj-1234567890abcdef key",
+            detail: "BEGIN PRIVATE KEY leaked",
+            category: "feature",
+            lang: "en",
+        }, 1798585005)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(bad_secret)
+    assert(ts.feature_requests.len() == 1)
+
+    // 3. Bilingual feature wish auto-detection inside tutor replies
+    let wish_en = tutor_detect_feature_wish("Can you add a new game about building nuclear fusion reactors?")
+    assert(!wish_en.is_empty())
+    let wish_sv = tutor_detect_feature_wish("Kan ni lägga till en ny lektion om kvantfysik och lasrar?")
+    assert(!wish_sv.is_empty())
+    let normal_q = tutor_detect_feature_wish("Hur fungerar Ohms lag?")
+    assert(normal_q.is_empty())
+}

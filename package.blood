@@ -1,6 +1,6 @@
 Package {
     name: "trana"
-    version: "2.4.1"
+    version: "2.5.0"
     entry: "trana.main"
     caps: [.Fs, .Net, .Env, .Stdio, .Clock, .Process, .Scheduler]
 }

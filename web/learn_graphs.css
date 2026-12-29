@@ -1,0 +1,524 @@
+/* ==========================================================================
+   TRANA LEARN v2.5.0 · CONVERSATIONAL QWEN4-35B & LIVE GRAPHS OBSERVATORY
+   Twinton Observatory Precision Surface · Dark & Light · iPad / Phone / Desktop
+   Zero Tedious Forms · Interactive Knowledge Graph · Live Scientific Plotter
+   ========================================================================== */
+
+/* 01 · Conversational Qwen4-35B Studio Hero */
+.learn-studio {
+  background: linear-gradient(145deg, var(--surface) 0%, var(--well) 100%);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  padding: 20px;
+  box-shadow: inset 0 1px var(--obs-edge, rgba(238, 240, 236, 0.065)),
+              var(--obs-shadow, 0 3px 12px rgba(0, 0, 0, 0.18));
+  margin-bottom: 18px;
+}
+
+.learn-studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.learn-studio-head h1 {
+  font-size: clamp(22px, 3.2vw, 31px);
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+.learn-studio-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.learn-omnibox-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+
+.learn-omnibox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 11px 14px;
+  background: var(--ground);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  color: var(--ink);
+  font: 400 16px/1.35 var(--sans);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.learn-omnibox-input:focus {
+  outline: none;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px var(--amber-soft);
+}
+
+.learn-omnibox-row .btn {
+  min-height: 48px;
+  min-width: 48px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.learn-intent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.learn-intent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  font: 550 12.5px/1.2 var(--sans);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.learn-intent-chip:hover {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--obs-accent-ink, var(--amber));
+}
+
+.learn-intent-chip.bridge-accent {
+  border-color: var(--live);
+  background: var(--live-soft);
+  color: var(--obs-receipt-ink, var(--live));
+}
+
+.learn-convo-feed {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 440px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+.learn-turn {
+  padding: 12px 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: inset 0 1px var(--obs-edge, rgba(238, 240, 236, 0.05));
+}
+
+.learn-turn.user {
+  background: var(--well);
+  border-left: 3px solid var(--amber);
+}
+
+.learn-turn.ai {
+  border-left: 3px solid var(--live);
+}
+
+.learn-turn-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font: 600 11px/1.3 var(--mono);
+  color: var(--ink-2);
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.learn-turn-body {
+  font-size: 14.5px;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.learn-turn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.learn-quiz-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--well);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+}
+
+.learn-quiz-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.learn-req-banner {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--live);
+  background: var(--live-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* 02 · Interactive Visual Observatory Grid */
+.learn-viz-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.viz-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: inset 0 1px var(--obs-edge, rgba(238, 240, 236, 0.05)),
+              var(--obs-shadow, 0 3px 12px rgba(0, 0, 0, 0.14));
+  min-width: 0;
+}
+
+.viz-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.viz-head h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.viz-canvas-wrap {
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  background: var(--ground);
+  overflow: hidden;
+}
+
+/* 03 · Interactive Concept Knowledge Graph (SVG) */
+.kg-svg {
+  display: block;
+  width: 100%;
+  height: 330px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.kg-edge {
+  stroke: var(--line-2);
+  stroke-width: 1.5;
+  stroke-opacity: 0.72;
+  transition: stroke 140ms ease, stroke-opacity 140ms ease, stroke-width 140ms ease;
+}
+
+.kg-edge.lit {
+  stroke: var(--amber);
+  stroke-width: 2.4;
+  stroke-opacity: 1;
+}
+
+.kg-node {
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+.kg-node circle {
+  stroke-width: 2;
+  transition: r 140ms ease, filter 140ms ease, stroke-width 140ms ease;
+}
+
+.kg-node.active circle {
+  stroke-width: 3;
+  filter: drop-shadow(0 0 8px rgba(245, 165, 36, 0.55));
+}
+
+.kg-node-label {
+  font: 600 10.5px/1 var(--sans);
+  fill: var(--ink);
+  pointer-events: none;
+  text-anchor: middle;
+}
+
+.kg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font: 500 11px/1.2 var(--mono);
+  color: var(--ink-2);
+}
+
+.kg-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.kg-detail-bar {
+  padding: 10px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--well);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+}
+
+/* 04 · Live Scientific Function & Data Grapher (Canvas) */
+.plot-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.plot-canvas {
+  display: block;
+  width: 100%;
+  height: 250px;
+  touch-action: none;
+}
+
+.plot-eq-badge {
+  font: 600 12px/1.3 var(--mono);
+  color: var(--obs-accent-ink, var(--amber));
+  background: var(--amber-soft);
+  border: 1px solid var(--amber);
+  border-radius: var(--r);
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plot-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.plot-slider-box {
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plot-slider-head {
+  display: flex;
+  justify-content: space-between;
+  font: 600 11.5px/1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.plot-slider-box input[type="range"] {
+  width: 100%;
+  accent-color: var(--amber);
+  min-height: 28px;
+}
+
+.plot-readout {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 11.5px/1.35 var(--mono);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  padding: 7px 10px;
+  border-radius: var(--r);
+  background: var(--well);
+  border: 1px solid var(--line);
+}
+
+/* 05 · Mastery Radar & Live AI-to-Team Feature Bridge */
+.learn-bottom-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.1fr;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.mastery-radar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.mastery-radar-svg {
+  width: 196px;
+  height: 196px;
+  flex-shrink: 0;
+}
+
+.mastery-stats-row {
+  flex: 1 1 160px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mastery-stat {
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 8px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mastery-stat strong {
+  display: block;
+  font: 700 17px/1.2 var(--mono);
+  color: var(--obs-accent-ink, var(--amber));
+}
+
+.mastery-stat span {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.learn-team-bridge {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bridge-quick-row {
+  display: flex;
+  gap: 7px;
+  align-items: stretch;
+}
+
+.bridge-quick-row .input {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.bridge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.bridge-item {
+  padding: 8px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--well);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.bridge-status-pill {
+  font: 600 10.5px/1 var(--mono);
+  padding: 3px 7px;
+  border-radius: var(--r);
+  border: 1px solid var(--live);
+  background: var(--live-soft);
+  color: var(--obs-receipt-ink, var(--live));
+  white-space: nowrap;
+}
+
+/* 06 · Collapsed Optional Legacy Forms */
+.learn-legacy-details {
+  margin-top: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  padding: 10px 14px;
+}
+
+.learn-legacy-details > summary {
+  cursor: pointer;
+  font: 600 12.5px/1.4 var(--mono);
+  color: var(--ink-2);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.learn-legacy-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.learn-legacy-details[open] > summary {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+/* 07 · Responsive iPad / Phone Breakpoints */
+@media (max-width: 920px) {
+  .learn-viz-grid,
+  .learn-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 639px) {
+  .learn-studio {
+    padding: 14px;
+  }
+  .learn-omnibox-row {
+    flex-wrap: wrap;
+  }
+  .learn-omnibox-input {
+    width: 100%;
+  }
+  .plot-controls {
+    grid-template-columns: 1fr;
+  }
+  .kg-svg {
+    height: 290px;
+  }
+}

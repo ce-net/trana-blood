@@ -77,6 +77,84 @@ pub struct TutorSession {
     pub window_turns: u64 = 0,
 }
 
+/// Community feature/lesson/lab request submitted through Trana AI and routed to our team.
+@derive(std.Json)
+pub struct FeatureRequestItem {
+    pub req_id: str,
+    pub learner_id: str,
+    pub category: str,
+    pub title: str,
+    pub detail: str,
+    @std.Json(default)
+    pub lang: str,
+    pub status: str,
+    pub routed_to: str,
+    pub created_at_s: u64,
+}
+
+/// Request payload for `POST` or `GET /api/public/tutor/request-feature`.
+@derive(std.Json)
+pub struct FeatureRequestReq {
+    @std.Json(default)
+    pub learner_id: str,
+    pub title: str,
+    @std.Json(default)
+    pub detail: str,
+    @std.Json(default)
+    pub category: str,
+    @std.Json(default)
+    pub lang: str,
+}
+
+/// Response payload for `POST` / `GET /api/public/tutor/request-feature`.
+@derive(std.Json)
+pub struct FeatureRequestResp {
+    pub ok: bool,
+    pub request: FeatureRequestItem,
+    pub total_requests: u64,
+    pub routed_notice: str,
+}
+
+/// Response payload for `GET /api/public/tutor/requests`.
+@derive(std.Json)
+pub struct FeatureRequestListResp {
+    pub ok: bool,
+    pub total: u64,
+    pub requests: Vec<FeatureRequestItem>,
+}
+
+/// Node in Trana Learn's Interactive Concept Knowledge Graph.
+@derive(std.Json)
+pub struct KnowledgeNode {
+    pub id: str,
+    pub label: str,
+    pub label_sv: str,
+    pub domain: str,
+    pub x: u64,
+    pub y: u64,
+    pub lab_id: str,
+    pub cinema_id: str,
+    pub graph_preset: str,
+    pub summary: str,
+    pub summary_sv: str,
+}
+
+/// Directed conceptual link between two Knowledge Graph nodes.
+@derive(std.Json)
+pub struct KnowledgeEdge {
+    pub from_id: str,
+    pub to_id: str,
+    pub relation: str,
+}
+
+/// Response payload for `GET /api/public/tutor/graph`.
+@derive(std.Json)
+pub struct KnowledgeGraphResp {
+    pub ok: bool,
+    pub nodes: Vec<KnowledgeNode>,
+    pub edges: Vec<KnowledgeEdge>,
+}
+
 /// Complete persistent state for Trana's Kindly AI Tutor subsystem.
 @derive(std.Json)
 pub struct TutorState {
@@ -86,6 +164,8 @@ pub struct TutorState {
     pub total_questions: u64,
     @std.Json(default)
     pub rate_window_s: u64,
+    @std.Json(default)
+    pub feature_requests: Vec<FeatureRequestItem>,
 }
 
 /// Request payload for `POST /api/public/tutor/chat`.
@@ -126,6 +206,10 @@ pub struct TutorChatResp {
     pub foreman_idea_prompt: str,
     @std.Json(default)
     pub turn_count: u64,
+    @std.Json(default)
+    pub graph_preset: str,
+    @std.Json(default)
+    pub team_request_suggestion: str,
 }
 
 /// One-tap bilingual educational topic starter card surfaced in the Tutor UI.
@@ -533,6 +617,252 @@ pub fn seed_tutor_state() -> TutorState {
         sessions: [],
         total_questions: 0,
         rate_window_s: TUTOR_DEFAULT_RATE_WINDOW_S,
+        feature_requests: [],
+    }
+}
+
+/// Fail-closed secret scanner blocking API keys, tokens, or private keys in public feature requests.
+pub fn tutor_contains_secret(text: str) -> bool {
+    let low = tut_ascii_lower(text)
+    let markers: Vec<str> = [
+        "sk-", "ghp_", "glpat-", "aiza", "akia", "begin private key",
+        "begin rsa private", "begin openssh", "bearer ", "password=",
+        "api_key=", "secret_key=", "xoxb-", "xoxp-",
+    ]
+    tut_contains_any(low, markers)
+}
+
+/// Recommend the best interactive scientific curve preset for any learner topic/question.
+pub fn tutor_recommend_graph_preset(topic: str, message: str) -> str {
+    let low = tut_ascii_lower(message)
+    if low.contains("ph") || low.contains("titra") || low.contains("syra") || low.contains("acid") || topic == "chemistry-reactions-ph" {
+        return "titration"
+    }
+    if low.contains("ohm") || low.contains("volt") || low.contains("resistor") || low.contains("ström") || low.contains("circuit") || topic == "physics-electricity-ohm" {
+        return "ohm"
+    }
+    if low.contains("atom") || low.contains("boltzmann") || low.contains("gas") || low.contains("kelvin") || low.contains("temperatur") || topic == "chemistry-atoms-bonds" || topic == "engineering-thermodynamics" {
+        return "boltzmann"
+    }
+    if low.contains("neural") || low.contains("gradient") || low.contains("loss") || low.contains("ai") || low.contains("maskininlär") || topic == "ai-math-ml" || topic == "cs-algorithms-blood" {
+        return "neural"
+    }
+    if low.contains("business") || low.contains("företag") || low.contains("margin") || low.contains("revenue") || low.contains("compound") || topic == "economics-unit-math" {
+        return "compound"
+    }
+    "projectile"
+}
+
+/// Detect when a learner asks Trana to add/build a new lesson, lab, game, or feature.
+pub fn tutor_detect_feature_wish(message: str) -> str {
+    let clean = message.trim()
+    if clean.is_empty() {
+        return ""
+    }
+    let low = tut_ascii_lower(clean)
+    let triggers: Vec<str> = [
+        "add a ", "add an ", "can you add", "please add", "build a ", "make a new",
+        "i wish", "feature request", "request feature", "add feature", "new game",
+        "new lab", "new lesson", "lägg till", "kan ni lägga", "bygg en ", "bygg ett ",
+        "skulle vilja ha", "skapa ett spel", "ny lektion", "nytt labb", "önskemål",
+    ]
+    if tut_contains_any(low, triggers) {
+        return tut_slice_utf8_safe(clean, 140)
+    }
+    ""
+}
+
+/// Return Trana Learn's 12-node Interactive Concept Knowledge Graph linked to labs, cinema & live graphs.
+pub fn tutor_build_knowledge_graph() -> KnowledgeGraphResp {
+    let nodes: Vec<KnowledgeNode> = [
+        KnowledgeNode {
+            id: "newton", label: "Newton F=ma", label_sv: "Newtons Lagar", domain: "physics",
+            x: 130, y: 78, lab_id: "newton-energy-lab", cinema_id: "cinema-17", graph_preset: "projectile",
+            summary: "Forces, acceleration, momentum & projectile trajectories",
+            summary_sv: "Krafter, acceleration, rörelsemängd & kastparabler",
+        },
+        KnowledgeNode {
+            id: "energy", label: "Energy & Work", label_sv: "Energi & Arbete", domain: "physics",
+            x: 260, y: 52, lab_id: "newton-energy-lab", cinema_id: "cinema-17", graph_preset: "projectile",
+            summary: "Conservation of Ep = mgh and Ek = 1/2 mv^2",
+            summary_sv: "Energiprincipen: Ep = mgh och Ek = 1/2 mv^2",
+        },
+        KnowledgeNode {
+            id: "orbits", label: "Orbits & Rockets", label_sv: "Raket & Banor", domain: "physics",
+            x: 400, y: 66, lab_id: "rocket-orbit", cinema_id: "cinema-14", graph_preset: "projectile",
+            summary: "Tsiolkovsky rocket equation & Kepler orbital velocity",
+            summary_sv: "Raketekvationen & Keplers omloppsbanor",
+        },
+        KnowledgeNode {
+            id: "circuits", label: "Ohm & Circuits", label_sv: "Ellära & Ohm", domain: "physics",
+            x: 112, y: 176, lab_id: "circuit-ohm-lab", cinema_id: "cinema-17", graph_preset: "ohm",
+            summary: "Voltage V = I*R, Power P = V*I, series & parallel resistors",
+            summary_sv: "Spänning U = R*I, effekt P = U*I, serie & parallell",
+        },
+        KnowledgeNode {
+            id: "atoms", label: "Atoms & Shells", label_sv: "Atomer & Skal", domain: "chemistry",
+            x: 245, y: 162, lab_id: "atom-chemistry-lab", cinema_id: "cinema-18", graph_preset: "boltzmann",
+            summary: "Periodic table, valence shells (2,8,8), ionic & covalent bonds",
+            summary_sv: "Periodiska systemet, valenselektroner & bindningar",
+        },
+        KnowledgeNode {
+            id: "ph", label: "pH & Reactions", label_sv: "pH & Reaktioner", domain: "chemistry",
+            x: 382, y: 162, lab_id: "acid-base-optics-lab", cinema_id: "cinema-18", graph_preset: "titration",
+            summary: "Logarithmic pH = -log10[H+], titration & balancing H2O",
+            summary_sv: "Logaritmiskt pH = -log10[H+], titrering & balansering",
+        },
+        KnowledgeNode {
+            id: "thermo", label: "Boltzmann Gas", label_sv: "Termodynamik", domain: "chemistry",
+            x: 515, y: 138, lab_id: "atom-chemistry-lab", cinema_id: "cinema-18", graph_preset: "boltzmann",
+            summary: "Molecular speed distribution, heat & entropy",
+            summary_sv: "Molekylhastigheter, temperatur i Kelvin & entropi",
+        },
+        KnowledgeNode {
+            id: "calculus", label: "Calculus & Curves", label_sv: "Matte & Derivata", domain: "math_ai",
+            x: 155, y: 266, lab_id: "ai-gradient", cinema_id: "cinema-16", graph_preset: "neural",
+            summary: "Rates of change, slopes, integrals & optimization",
+            summary_sv: "Förändringshastighet, lutning, integraler & optimering",
+        },
+        KnowledgeNode {
+            id: "neural", label: "Neural Nets", label_sv: "AI & Neuralnät", domain: "math_ai",
+            x: 300, y: 268, lab_id: "ai-gradient", cinema_id: "cinema-16", graph_preset: "neural",
+            summary: "Loss landscapes, backpropagation & learning-rate stability",
+            summary_sv: "Förlustfunktioner, backpropagation & inlärningshastighet",
+        },
+        KnowledgeNode {
+            id: "blood", label: "Blood & Systems", label_sv: "System & Kod", domain: "math_ai",
+            x: 446, y: 254, lab_id: "robot-pwm", cinema_id: "cinema-09", graph_preset: "ohm",
+            summary: "Memory-safe systems, PWM control loops & capability security",
+            summary_sv: "Minnessäker kod, PWM-reglering & kapabilitetssäkerhet",
+        },
+        KnowledgeNode {
+            id: "games", label: "3D Game Engine", label_sv: "3D-Spelmotor", domain: "builder",
+            x: 562, y: 224, lab_id: "game-maker-studio", cinema_id: "cinema-13", graph_preset: "projectile",
+            summary: "Rigid-body physics, voxels, lighting & shareable level seeds",
+            summary_sv: "Stelkroppsfysik, voxlar & delbara spelnivåer",
+        },
+        KnowledgeNode {
+            id: "founder", label: "Young Founder", label_sv: "Starta Företag", domain: "builder",
+            x: 545, y: 68, lab_id: "weekend-biz", cinema_id: "cinema-15", graph_preset: "compound",
+            summary: "Unit economics, gross margin, break-even & compounding growth",
+            summary_sv: "Enhetsekonomi, marginal, nollpunkt & ränta-på-ränta",
+        },
+    ]
+    let edges: Vec<KnowledgeEdge> = [
+        KnowledgeEdge { from_id: "newton", to_id: "energy", relation: "work_energy" },
+        KnowledgeEdge { from_id: "energy", to_id: "orbits", relation: "escape_velocity" },
+        KnowledgeEdge { from_id: "newton", to_id: "circuits", relation: "fields_forces" },
+        KnowledgeEdge { from_id: "circuits", to_id: "atoms", relation: "electrons" },
+        KnowledgeEdge { from_id: "atoms", to_id: "ph", relation: "bonding_ions" },
+        KnowledgeEdge { from_id: "atoms", to_id: "thermo", relation: "kinetic_theory" },
+        KnowledgeEdge { from_id: "energy", to_id: "thermo", relation: "heat_transfer" },
+        KnowledgeEdge { from_id: "newton", to_id: "calculus", relation: "dv_dt" },
+        KnowledgeEdge { from_id: "calculus", to_id: "neural", relation: "gradient_descent" },
+        KnowledgeEdge { from_id: "circuits", to_id: "blood", relation: "embedded_pwm" },
+        KnowledgeEdge { from_id: "neural", to_id: "blood", relation: "fast_inference" },
+        KnowledgeEdge { from_id: "orbits", to_id: "games", relation: "3d_physics" },
+        KnowledgeEdge { from_id: "blood", to_id: "games", relation: "engine_loop" },
+        KnowledgeEdge { from_id: "orbits", to_id: "founder", relation: "deep_tech" },
+        KnowledgeEdge { from_id: "games", to_id: "founder", relation: "ship_product" },
+    ]
+    KnowledgeGraphResp {
+        ok: true,
+        nodes: move nodes,
+        edges: move edges,
+    }
+}
+
+/// Normalize feature request category into one of 5 clean buckets.
+pub fn normalize_feature_category(raw: str) -> str {
+    let low = tut_ascii_lower(raw.trim())
+    if low == "lab" || low == "simulation" || low == "sim" {
+        return "lab"
+    }
+    if low == "graph" || low == "chart" || low == "viz" {
+        return "graph"
+    }
+    if low == "game" || low == "spel" {
+        return "game"
+    }
+    if low == "lesson" || low == "video" || low == "lektion" {
+        return "lesson"
+    }
+    "feature"
+}
+
+/// Submit a learner/user feature, lesson, graph, or game request so Trana AI routes it to our team.
+/// Enforces fail-closed secret scrubbing, kid-safety, length bounds, and a 200-item ring cap.
+pub fn tutor_submit_feature_request(
+    mut ts: TutorState,
+    req: FeatureRequestReq,
+    now_s: u64,
+) -> FeatureRequestResp fails { TranaError } {
+    let clean_title = req.title.trim()
+    let clean_detail = req.detail.trim()
+    if clean_title.is_empty() || clean_title.len() > 240 || clean_detail.len() > 800 {
+        fail TranaError.InvalidInput
+    }
+    let combined = "$clean_title $clean_detail"
+    if !tutor_is_kid_safe(combined.clone()) || tutor_contains_secret(combined) {
+        fail TranaError.InvalidInput
+    }
+    let lid = if req.learner_id.trim().is_empty() { "guest" } else { tut_slice_utf8_safe(req.learner_id.trim(), 48) }
+    let cat = normalize_feature_category(req.category)
+    let lang = normalize_tutor_lang(req.lang)
+    let seq = ts.feature_requests.len() + 1
+    let digest = std.hash.blake3(std.bytes.of_str("trana-req|$lid|$clean_title|$now_s|$seq"))
+    let hex16 = tut_bytes32_to_hex16(digest)
+    let req_id = "req-$hex16"
+
+    let item = FeatureRequestItem {
+        req_id: move req_id,
+        learner_id: move lid,
+        category: move cat,
+        title: clean_title,
+        detail: clean_detail,
+        lang: lang.clone(),
+        status: "queued_for_team",
+        routed_to: "ce://trana/room:ce-net-5 + ce-bot/ceo",
+        created_at_s: now_s,
+    }
+
+    ts.feature_requests.push(item.clone())
+    if ts.feature_requests.len() > 200 {
+        let trimmed: Vec<FeatureRequestItem> = []
+        let start = ts.feature_requests.len() - 200
+        for i in start..ts.feature_requests.len() {
+            trimmed.push(ts.feature_requests[i].clone())
+        }
+        ts.feature_requests = move trimmed
+    }
+
+    let notice = if lang == "sv" {
+        "Skickat till teamet via ce://trana (room:ce-net-5) och ce-bot/ceo!"
+    } else {
+        "Routed to our team via ce://trana (room:ce-net-5) and ce-bot/ceo!"
+    }
+    FeatureRequestResp {
+        ok: true,
+        request: move item,
+        total_requests: ts.feature_requests.len(),
+        routed_notice: move notice,
+    }
+}
+
+/// Return newest-first list of up to 40 community feature/lesson requests.
+pub fn tutor_list_feature_requests(ts: TutorState) -> FeatureRequestListResp {
+    let total = ts.feature_requests.len()
+    let out: Vec<FeatureRequestItem> = []
+    let start = if total > 40 { total - 40 } else { 0 }
+    let n = total - start
+    for k in 0..n {
+        let idx = total - 1 - k
+        out.push(ts.feature_requests[idx].clone())
+    }
+    FeatureRequestListResp {
+        ok: true,
+        total: total,
+        requests: move out,
     }
 }
 
@@ -1339,6 +1669,8 @@ pub fn tutor_fallback_reply(
         quiz: .Some(if norm_lang == "sv" { pack.quiz_sv } else { pack.quiz_en }),
         foreman_idea_prompt: if norm_lang == "sv" { pack.foreman_sv } else { pack.foreman_en },
         turn_count: 2,
+        graph_preset: tutor_recommend_graph_preset(topic.clone(), message.clone()),
+        team_request_suggestion: tutor_detect_feature_wish(message),
     }
 }
 
@@ -1474,7 +1806,7 @@ pub fn record_tutor_exchange(
     }
     ts.sessions[idx].turns.push(TutorTurn {
         role: "user",
-        text: clean_msg,
+        text: clean_msg.clone(),
         lang: norm_lang.clone(),
         topic: topic.clone(),
         engine_used: "learner",
@@ -1509,6 +1841,8 @@ pub fn record_tutor_exchange(
         quiz: fb.quiz,
         foreman_idea_prompt: fb.foreman_idea_prompt,
         turn_count: tcount,
+        graph_preset: tutor_recommend_graph_preset(topic.clone(), clean_msg.clone()),
+        team_request_suggestion: tutor_detect_feature_wish(clean_msg),
     }
 }
 

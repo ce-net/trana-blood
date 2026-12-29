@@ -2,6 +2,31 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.5.0] - 2026-12-30
+### Added & Upgraded
+- **Conversational Qwen4-35B-A3B Learn Observatory — Zero Tedious Forms (`web/index.html`, `web/learn_graphs.css`, `web/learn_graphs.js`):**
+  - Replaced the rigid dropdown/multi-field forms at the top of `#tab-learn` with a conversational **Qwen4-35B-A3B Omnibox** (voice mic + bilingual SV/EN + 1-tap STEM/Founder/Feature-Request chips + rich conversational stream with inline interactive quizzes, 1-click Plot Live Graph, Launch Playable Lab, Read Aloud via offline neural Piper TTS, and 1-click Send Idea to Our Team). Preserved legacy manual forms cleanly inside a collapsed `<details>` disclosure for 100% backward compatibility.
+- **Interactive Concept Knowledge Graph (`GET /api/public/tutor/graph`, `src/ai_tutor.blood`, `web/learn_graphs.js`):**
+  - 12 STEM & Builder concept nodes and 15 directed conceptual links across Physics, Chemistry, AI/Code, and Builder/Founder domains; clicking any node highlights connected concepts, switches the live formula plotter to its matching curve, and supports dynamic Qwen4-35B-A3B node expansion right onto the live SVG graph.
+- **Live 60-FPS Scientific Function & Data Grapher + Learner Mastery Radar (`web/learn_graphs.js`, `web/learn_graphs.css`):**
+  - HiDPI Canvas plotter with 6 interactive presets (`Projectile Trajectory`, `Ohm's Law & Power`, `Acid-Base pH Titration`, `Maxwell-Boltzmann Molecular Speed`, `Neural Net Loss Curve`, `Founder Compound Growth`), live parameter sliders, hover/touch coordinate crosshair readout (`tabular-nums`), and a live 6-axis hexagonal Mastery Radar SVG.
+- **Two-Way AI-to-Team Feature Request Bridge (`POST`/`GET /api/public/tutor/request-feature`, `GET /api/public/tutor/requests`, `src/ai_tutor.blood`, `src/server.blood`):**
+  - Auto-detects bilingual (EN/SV) user feature/lesson/lab/game wishes inside `TutorChatResp` (`graph_preset` + `team_request_suggestion`), enforces fail-closed secret scrubbing (`sk-`, `ghp_`, `BEGIN PRIVATE KEY`, `Bearer `, etc.) + kid-safety + `trana.public:off` kill-switch, persists requests durably in `TutorState.feature_requests`, and mirrors sanitized `[TRANA-USER-IDEA untrusted]` notices directly into internal team room `room:ce-net-5` so `ceo`, `content-director`, `engineering`, and Foreman act on user ideas.
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood test --engine vm` (`leif-desk`): **`61/61 passed, 0 failed, 0 skipped, 0 refused`**.
+- `node --check web/learn_graphs.js`: PASS (`0` errors).
+- Native binary SHA-256 (`bin/trana-blood-core.v2.5.0`, Linux x86_64 built with `blood 0.0.26 --release --opt 3 --lto full`, deployed identically on `debian` & `leif-desk`): `0ef6e09cd325d4688d4e5208130a985e3b281bed448b4d147c4cb415b3087389`.
+- Live atomic rollback drill on `debian`: `v2.5.0` (87 msgs) -> `v2.4.1.bak` (87 msgs) -> `v2.5.0` (87 msgs, `active`).
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.4.1.bak` (`6391fed506ffab3395eac029c98542d4c8d7e837dabb7b4b49a9fe5bb5b0dbda`, preserved on both `debian` and `leif-desk`).
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.4.1.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.4.1] - 2026-12-29
 ### Added & Fixed
 - **Twinton Observatory Precision Surface Upgrade (`web/styles.css`, designed with `gpt-6.3-astra`):**

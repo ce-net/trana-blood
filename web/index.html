@@ -14,14 +14,15 @@
 <link rel="stylesheet" href="./assets/feed_labs_v2.css">
 <link rel="stylesheet" href="./assets/science_labs.css">
 <link rel="stylesheet" href="./assets/ipad_tutor.css">
+<link rel="stylesheet" href="./assets/learn_graphs.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand-wrap">
-    <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
+    <span class="dot-live" title="Blood 0.0.26 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.23 · v2.4</span>
+    <span class="pill pill-amber mono">blood 0.0.26 · v2.5</span>
     <span class="pill pill-green mono">SV + EN · Qwen4-35B</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
@@ -127,40 +128,136 @@
     <div id="discover-feed-grid" class="card-grid"></div>
   </section>
 
-  <!-- TAB 1: LEARN + KINDLY AI + FOREMAN DREAM BUILDER -->
+  <!-- TAB 1: LEARN + KINDLY AI + LIVE GRAPHS + AI-TO-TEAM BRIDGE -->
   <section id="tab-learn" class="tab-panel">
-    <div class="hero">
-      <div class="hero-copy">
-        <div class="eyebrow mono">TRANA LEARN · FOR LITTLE BROTHER &amp; EVERYONE</div>
-        <h1>Learn anything. Talk to Kindly. Build your dreams with ce-net &amp; Foreman.</h1>
-        <p class="lede">
-          Master complex topics—starting a business, building 3D games, coding in Blood &amp; Rust, robotics, and AI.
-          Create your sovereign capability account in 5 seconds, ask Kindly anything, and launch real projects with Foreman.
-        </p>
-        <div class="hero-cta">
-          <button id="hero-join-btn" class="btn btn-amber">Create My Account Now</button>
-          <button class="btn btn-ghost" data-jump-tab="shorts">Swipe 60s Shorts</button>
-          <button class="btn btn-ghost" data-jump-tab="watch">Watch Long Lessons &amp; Live</button>
+    <!-- v2.5.0 CONVERSATIONAL QWEN4-35B-A3B LEARN STUDIO (ZERO TEDIOUS FORMS!) -->
+    <div id="lg-studio" class="learn-studio">
+      <div class="learn-studio-head">
+        <div>
+          <div class="eyebrow mono">QWEN4-35B-A3B · CONVERSATIONAL LEARN &amp; VISUAL GRAPHS OBSERVATORY</div>
+          <h1>Ask Anything, Explore Live Graphs &amp; Tell Our Team What to Build</h1>
+        </div>
+        <div class="learn-studio-badges">
+          <span class="pill pill-green mono">ce-net/qwen4-35b-a3b</span>
+          <span class="pill pill-amber mono">Interactive Graphs</span>
+          <button id="hero-join-btn" class="btn btn-amber btn-sm">Create Account (5s)</button>
         </div>
       </div>
-      <div class="hero-card">
-        <div class="mono label">ASK KINDLY &amp; AI MENTOR</div>
-        <div class="field-row">
-          <select id="kindly-topic" class="input">
-            <option value="Start a Business">Start a Business</option>
-            <option value="Build Games">Build Games</option>
-            <option value="Systems &amp; Blood Lang">Systems &amp; Blood Lang</option>
-            <option value="Robotics &amp; Electronics">Robotics &amp; Electronics</option>
-            <option value="AI &amp; Math">AI &amp; Math</option>
+
+      <form id="lg-omnibox-form" class="learn-omnibox-row">
+        <input id="lg-input" class="learn-omnibox-input" type="text" autocomplete="off"
+               placeholder="Ask Qwen 35B anything (SV or EN), plot a formula, or say 'Add a new lab about...' →" />
+        <button id="lg-mic-btn" type="button" class="btn btn-ghost" title="Speak your question">🎙</button>
+        <button id="lg-send-btn" type="submit" class="btn btn-amber">Ask Qwen 35B</button>
+      </form>
+
+      <div class="learn-intent-row">
+        <button type="button" class="learn-intent-chip" data-lg-intent="physics">📐 Plot Projectile Physics</button>
+        <button type="button" class="learn-intent-chip" data-lg-intent="chem">⚗️ Chemistry pH Titration</button>
+        <button type="button" class="learn-intent-chip" data-lg-intent="ai">🧠 AI Gradient Curve</button>
+        <button type="button" class="learn-intent-chip" data-lg-intent="founder">🚀 Founder Compound Math</button>
+        <button type="button" class="learn-intent-chip bridge-accent" data-lg-intent="request">💡 Ask Our Team to Add a Feature</button>
+      </div>
+
+      <div id="lg-convo" class="learn-convo-feed"></div>
+    </div>
+
+    <!-- INTERACTIVE VISUAL OBSERVATORY: KNOWLEDGE GRAPH + LIVE SCIENTIFIC FUNCTION PLOTTER -->
+    <div class="learn-viz-grid">
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <div class="eyebrow mono">INTERACTIVE CONCEPT GRAPH · CLICK ANY NODE OR EXPAND WITH AI</div>
+            <h3>STEM &amp; Builder Knowledge Map</h3>
+          </div>
+          <div class="kg-legend">
+            <span><i class="kg-dot" style="background:#f5a524"></i>Physics</span>
+            <span><i class="kg-dot" style="background:#9bd16b"></i>Chem</span>
+            <span><i class="kg-dot" style="background:#5c9ef5"></i>AI/Code</span>
+            <span><i class="kg-dot" style="background:#a78bfa"></i>Builder</span>
+          </div>
+        </div>
+        <div class="viz-canvas-wrap">
+          <svg id="lg-kg-svg" class="kg-svg" viewBox="0 0 640 330" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div id="lg-kg-detail" class="kg-detail-bar">
+          <span class="muted">Loading interactive concept knowledge graph…</span>
+        </div>
+      </div>
+
+      <div class="viz-card" id="lg-plot-card">
+        <div class="viz-head">
+          <div>
+            <div class="eyebrow mono">LIVE SCIENTIFIC FUNCTION &amp; DATA GRAPHER · 60 FPS</div>
+            <h3>Real-Time Formula Observatory</h3>
+          </div>
+          <span id="lg-plot-eq" class="plot-eq-badge">y(x) = x·tan(θ) − g·x² / (2·v₀²·cos²(θ))</span>
+        </div>
+        <div id="lg-plot-presets" class="plot-presets">
+          <button type="button" class="chip active" data-plot-pick="projectile">Projectile</button>
+          <button type="button" class="chip" data-plot-pick="ohm">Ohm V=IR</button>
+          <button type="button" class="chip" data-plot-pick="titration">pH Curve</button>
+          <button type="button" class="chip" data-plot-pick="boltzmann">Boltzmann</button>
+          <button type="button" class="chip" data-plot-pick="neural">AI Loss</button>
+          <button type="button" class="chip" data-plot-pick="compound">Compound</button>
+        </div>
+        <div class="viz-canvas-wrap">
+          <canvas id="lg-plot-canvas" class="plot-canvas"></canvas>
+        </div>
+        <div class="plot-controls">
+          <div class="plot-slider-box">
+            <div class="plot-slider-head"><span id="lg-p1-lbl">Angle θ (°)</span><strong id="lg-p1-val">45°</strong></div>
+            <input id="lg-p1" type="range" min="15" max="80" step="1" value="45" />
+          </div>
+          <div class="plot-slider-box">
+            <div class="plot-slider-head"><span id="lg-p2-lbl">Launch v₀ (m/s)</span><strong id="lg-p2-val">28 m/s</strong></div>
+            <input id="lg-p2" type="range" min="10" max="50" step="1" value="28" />
+          </div>
+        </div>
+        <div id="lg-plot-readout" class="plot-readout"><span>Drag sliders or touch curve to inspect live coordinates</span></div>
+      </div>
+    </div>
+
+    <!-- MASTERY RADAR & TWO-WAY AI-TO-TEAM FEATURE BRIDGE -->
+    <div class="learn-bottom-grid">
+      <div class="viz-card">
+        <div class="viz-head">
+          <div>
+            <div class="eyebrow mono">LIVE LEARNER TELEMETRY</div>
+            <h3>Mastery Radar</h3>
+          </div>
+        </div>
+        <div class="mastery-radar-wrap">
+          <svg id="lg-radar-svg" class="mastery-radar-svg" viewBox="0 0 196 196"></svg>
+          <div class="mastery-stats-row">
+            <div class="mastery-stat"><strong id="lg-stat-nodes">12</strong><span>Graph Concepts</span></div>
+            <div class="mastery-stat"><strong id="lg-stat-q">0</strong><span>Qwen 35B Turns</span></div>
+            <div class="mastery-stat"><strong id="lg-stat-req">0</strong><span>Team Requests</span></div>
+            <div class="mastery-stat"><strong>6</strong><span>Live Curves</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="viz-card learn-team-bridge">
+        <div class="viz-head">
+          <div>
+            <div class="eyebrow mono">TWO-WAY AI → TEAM BRIDGE · ROUTED TO CE://TRANA &amp; CEO</div>
+            <h3>Ask Our Team to Add New Labs, Graphs, Games &amp; Lessons</h3>
+          </div>
+        </div>
+        <form id="lg-bridge-form" class="bridge-quick-row">
+          <select id="lg-bridge-cat" class="input" style="width:auto;min-width:104px">
+            <option value="lab">Lab</option>
+            <option value="graph">Graph</option>
+            <option value="lesson">Lesson</option>
+            <option value="game">Game</option>
+            <option value="feature">Feature</option>
           </select>
-        </div>
-        <textarea id="kindly-q" class="input" rows="3" placeholder="Ask anything... e.g. 'How do I start my first game studio business?' or 'Explain how 3D physics works!'"></textarea>
-        <div class="btn-row">
-          <button id="btn-ask-kindly" class="btn btn-amber">Ask Kindly</button>
-          <button id="btn-prefill-biz" class="btn btn-ghost btn-sm">Business idea?</button>
-          <button id="btn-prefill-game" class="btn btn-ghost btn-sm">Game idea?</button>
-        </div>
-        <div id="kindly-output" class="kindly-output"></div>
+          <input id="lg-bridge-input" class="input" type="text" placeholder="Tell our team what to add next (1 line, zero forms)…" required />
+          <button type="submit" class="btn btn-live">Send → Team</button>
+        </form>
+        <div id="lg-bridge-status" class="muted sm mono">Requests mirror directly into ce://trana (room:ce-net-5) &amp; ce-bot/ceo.</div>
+        <div id="lg-bridge-list" class="bridge-list"></div>
       </div>
     </div>
 
@@ -180,14 +277,9 @@
     </div>
     <div id="learn-grid" class="card-grid"></div>
 
-    <div class="dream-box">
-      <div class="section-head">
-        <div>
-          <div class="eyebrow mono">CE-NET + FOREMAN DREAM-TO-REALITY ENGINE</div>
-          <h2>Turn Your Dream Into a Real Business, Game, or App</h2>
-          <p class="muted">Describe what you want to create—Foreman breaks it into milestones and helps you build it live on <code>ce://</code>.</p>
-        </div>
-      </div>
+    <!-- COLLAPSED OPTIONAL LEGACY FORMS (PRESERVES 100% BACKWARD COMPATIBILITY WITHOUT CLUTTER) -->
+    <details class="learn-legacy-details">
+      <summary><span>Classic Manual Dream Builder &amp; Legacy Kindly Form (Optional)</span><span class="mono sm">Expand ▾</span></summary>
       <div class="dream-grid">
         <form id="dream-form" class="panel form-stack">
           <div class="mono label">LAUNCH NEW DREAM PROJECT</div>
@@ -205,9 +297,25 @@
         <div class="panel">
           <div class="mono label">ACTIVE DREAM PROJECTS ON FOREMAN</div>
           <div id="dream-list" class="stack"></div>
+          <hr class="sep">
+          <div class="mono label">CLASSIC KINDLY QUICK ASK</div>
+          <select id="kindly-topic" class="input">
+            <option value="Start a Business">Start a Business</option>
+            <option value="Build Games">Build Games</option>
+            <option value="Systems &amp; Blood Lang">Systems &amp; Blood Lang</option>
+            <option value="Robotics &amp; Electronics">Robotics &amp; Electronics</option>
+            <option value="AI &amp; Math">AI &amp; Math</option>
+          </select>
+          <textarea id="kindly-q" class="input mt-sm" rows="2" placeholder="Ask anything..."></textarea>
+          <div class="btn-row mt-sm">
+            <button id="btn-ask-kindly" class="btn btn-amber btn-sm">Ask Kindly</button>
+            <button id="btn-prefill-biz" class="btn btn-ghost btn-sm">Business idea?</button>
+            <button id="btn-prefill-game" class="btn btn-ghost btn-sm">Game idea?</button>
+          </div>
+          <div id="kindly-output" class="kindly-output mt-sm"></div>
         </div>
       </div>
-    </div>
+    </details>
   </section>
 
   <!-- TAB 2: SHORTS (TIKTOK-STYLE VERTICAL FEED) -->
@@ -622,6 +730,7 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
 <script src="./assets/feed_labs_v2.js"></script>
 <script src="./assets/science_labs.js"></script>
 <script src="./assets/ipad_tutor.js"></script>
+<script src="./assets/learn_graphs.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
