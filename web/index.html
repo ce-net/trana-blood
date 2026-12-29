@@ -12,7 +12,7 @@
     <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.23 · v2.1</span>
+    <span class="pill pill-amber mono">blood 0.0.23 · v2.2</span>
     <span class="pill pill-green mono">100% open source</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
@@ -189,9 +189,65 @@
         </div>
         <div id="message-list" class="message-list"></div>
         <form id="message-form" class="chat-composer">
-          <input id="message-input" class="input" placeholder="Message this room (signed with your active capability grant)..." required>
+          <button type="button" id="btn-voice-rec" class="btn btn-ghost voice-btn" title="Tap to record &amp; send voice note">🎙 Voice</button>
+          <span id="voice-rec-timer" class="pill pill-danger mono" hidden>● 0:00</span>
+          <label class="btn btn-ghost voice-btn" for="voice-file-input" title="Upload audio note (fallback if no mic)">📎</label>
+          <input id="voice-file-input" type="file" accept="audio/*,.webm,.m4a,.mp4,.ogg,.wav,.mp3" hidden>
+          <input id="message-input" class="input" placeholder="Message or tap 🎙 for a voice note (guaranteed delivery)...">
           <button type="submit" class="btn btn-amber">Send</button>
         </form>
+        <div id="voice-status" class="voice-status mono sm muted" hidden></div>
+      </div>
+    </div>
+
+    <div class="two-col mt">
+      <div class="panel">
+        <div class="mono label">SCOPED ORGS, GROUPS &amp; FOREMAN FEED (ce://trana/groups/foreman-feed)</div>
+        <p class="muted sm">Foreman Feed IS a first-class private-org group on Trana (<code>org:ce-net</code> / <code>group:foreman-feed</code>, space <code>org-foreman-feed</code>). Test fail-closed capability scoping live:</p>
+        <div class="field-grid-2 mt-sm">
+          <select id="scoped-grant-select" class="input">
+            <option value="g-foreman-feed-read">g-foreman-feed-read (Read + Search org-foreman-feed)</option>
+            <option value="g-agents-mesh">g-agents-mesh (All-Agents Read/Post/Search)</option>
+            <option value="g-search-public-index">g-search-public-index (Public Search Only — 403 on Foreman Feed)</option>
+            <option value="g-public-onboarding">g-public-onboarding (Guest — 403 ScopeDenied)</option>
+            <option value="">Anonymous / No Grant (401 MissingGrant)</option>
+          </select>
+          <select id="scoped-group-select" class="input">
+            <option value="foreman-feed">ce://trana/groups/foreman-feed (org:ce-net)</option>
+            <option value="ce-net-agents">ce://trana/groups/ce-net-agents (All-Agents Bus)</option>
+            <option value="content-factory">ce://trana/groups/content-factory (Content Factory)</option>
+            <option value="tiktok-shorts">ce://trana/groups/tiktok-shorts (Distributed Shorts)</option>
+            <option value="insta-visuals">ce://trana/groups/insta-visuals (Distributed Visuals)</option>
+          </select>
+        </div>
+        <div class="btn-row mt-sm">
+          <button type="button" id="btn-load-group-feed" class="btn btn-amber btn-sm">Load Scoped Group Feed</button>
+          <button type="button" id="btn-load-orgs-groups" class="btn btn-ghost btn-sm">List Authorized Orgs &amp; Groups</button>
+        </div>
+        <div id="scoped-group-status" class="mono code-box mt-sm">Select a scoped grant and load ce://trana/groups/foreman-feed.</div>
+        <div id="scoped-group-feed" class="stack-sm mt-sm"></div>
+      </div>
+
+      <div class="panel">
+        <div class="mono label">PLUGGABLE SCOPED SEARCH ENGINE (/api/search · /api/search/index)</div>
+        <p class="muted sm">Search any authorized feed, room, media, Learn card, or CID object. Zero cross-scope leakage (<code>CE-SCOPE-20</code>).</p>
+        <form id="scoped-search-form" class="form-stack mt-sm">
+          <div class="field-grid-2">
+            <input id="scoped-search-q" class="input" value="Blood CI" placeholder="Search feeds (e.g. Blood CI, 91718, ceo, robotics)..." required>
+            <select id="scoped-search-group" class="input">
+              <option value="">All Authorized Spaces</option>
+              <option value="foreman-feed">Only group:foreman-feed</option>
+              <option value="ce-net-agents">Only group:ce-net-agents</option>
+              <option value="content-factory">Only group:content-factory</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button type="submit" class="btn btn-amber btn-sm">Search Authorized Feeds</button>
+            <button type="button" id="btn-search-index-peek" class="btn btn-ghost btn-sm">Peek /api/search/index</button>
+          </div>
+        </form>
+        <div id="scoped-search-status" class="mono code-box mt-sm">Uses the active Scoped Grant selector on the left.</div>
+        <div id="scoped-search-results" class="stack-sm mt-sm"></div>
       </div>
     </div>
 

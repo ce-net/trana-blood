@@ -1,0 +1,1774 @@
+namespace trana
+
+/// Visibility level of a Trana organization or scoped group.
+@derive(Copy, Eq, std.Json)
+pub enum GroupVisibility {
+    PrivateOrg,
+    MembersOnly,
+    FederatedPublic,
+}
+
+/// Logical role of a scoped group feed inside Trana.
+@derive(Copy, Eq, std.Json)
+pub enum GroupKind {
+    Feed,
+    AgentChannel,
+    MediaFeed,
+    OrgBroadcast,
+    ProjectGroup,
+}
+
+/// Sovereign organization governing scoped groups, feeds, and membership capabilities.
+@derive(std.Json)
+pub struct Organization {
+    pub org_id: str,
+    pub slug: str,
+    pub name: str,
+    pub description: str,
+    pub network: str,
+    pub owner: str,
+    pub admins: Vec<str>,
+    pub members: Vec<str>,
+    pub visibility: GroupVisibility,
+    pub ce_uri: str,
+    pub created_at_s: u64,
+}
+
+/// Scoped group (e.g. `group:foreman-feed`, `group:ce-net-agents`, `group:tiktok-shorts`).
+/// Every read, post, sync, and search checks the caller's CapGrant against `space` and `network`.
+@derive(std.Json)
+pub struct ScopedGroup {
+    pub group_id: str,
+    pub slug: str,
+    pub org_id: str,
+    pub name: str,
+    pub description: str,
+    pub space: str,
+    pub network: str,
+    pub kind: GroupKind,
+    pub visibility: GroupVisibility,
+    pub ce_uri: str,
+    pub room_id: str,
+    pub created_by: str,
+    pub members: Vec<str>,
+    pub search_indexable: bool,
+    pub created_at_s: u64,
+}
+
+/// Canonical headless feed item living inside a ScopedGroup.
+/// Supports idempotent `PostOnce` via `(group_id, external_id)` for Foreman Feed bridging
+/// as well as distributed TikTok/Instagram/agent-to-agent streams.
+@derive(std.Json)
+pub struct FeedItem {
+    pub item_id: str,
+    pub external_id: str,
+    pub group_id: str,
+    pub org_id: str,
+    pub space: str,
+    pub network: str,
+    pub kind: str,
+    pub author: str,
+    pub recipient: str,
+    pub title: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+    pub links: Vec<str>,
+    pub tags: Vec<str>,
+    pub source_node: str,
+    pub source_seq: u64,
+    pub at_iso: str,
+    pub created_at_s: u64,
+}
+
+/// Tracks highest synced sequence number per source node for bridged feeds (e.g. Foreman Feed).
+@derive(std.Json)
+pub struct BridgeWatermark {
+    pub source_node: str,
+    pub group_id: str,
+    pub last_seq: u64,
+    pub synced_total: u64,
+    pub last_sync_s: u64,
+}
+
+/// Persistent organization, scoped group, headless feed, and bridge state.
+@derive(std.Json)
+pub struct OrgGroupsState {
+    pub orgs: Vec<Organization>,
+    pub groups: Vec<ScopedGroup>,
+    pub items: Vec<FeedItem>,
+    pub watermarks: Vec<BridgeWatermark>,
+    pub next_index_seq: u64,
+}
+
+@derive(std.Json)
+pub struct PostFeedItemResp {
+    pub ok: bool,
+    pub deduplicated: bool,
+    pub item: FeedItem,
+}
+
+@derive(std.Json)
+pub struct GroupFeedResp {
+    pub ok: bool,
+    pub group: ScopedGroup,
+    pub total_items: u64,
+    pub returned: u64,
+    pub items: Vec<FeedItem>,
+}
+
+@derive(std.Json)
+pub struct BatchSyncItemReq {
+    pub external_id: str,
+    pub kind: str,
+    pub author: str,
+    pub recipient: str,
+    pub title: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+    pub links: Vec<str>,
+    pub tags: Vec<str>,
+    pub source_node: str,
+    pub source_seq: u64,
+    pub at_iso: str,
+}
+
+@derive(std.Json)
+pub struct BatchSyncResp {
+    pub ok: bool,
+    pub group_id: str,
+    pub inserted: u64,
+    pub deduplicated: u64,
+    pub rejected: u64,
+    pub total_in_group: u64,
+    pub max_seq: u64,
+}
+
+@derive(std.Json)
+pub struct OrgsListResp {
+    pub ok: bool,
+    pub count: u64,
+    pub orgs: Vec<Organization>,
+}
+
+@derive(std.Json)
+pub struct GroupsListResp {
+    pub ok: bool,
+    pub count: u64,
+    pub groups: Vec<ScopedGroup>,
+}
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub doc_id: str,
+    pub external_id: str,
+    pub source_type: str,
+    pub group_id: str,
+    pub org_id: str,
+    pub space: str,
+    pub network: str,
+    pub ce_uri: str,
+    pub kind: str,
+    pub author: str,
+    pub title: str,
+    pub snippet: str,
+    pub tags: Vec<str>,
+    pub links: Vec<str>,
+    pub source_node: str,
+    pub source_seq: u64,
+    pub at_iso: str,
+    pub created_at_s: u64,
+    pub score: u64,
+}
+
+@derive(std.Json)
+pub struct SearchResp {
+    pub ok: bool,
+    pub query: str,
+    pub total_hits: u64,
+    pub returned: u64,
+    pub scope_filtered: bool,
+    pub authorized_spaces: Vec<str>,
+    pub hits: Vec<SearchHit>,
+}
+
+@derive(std.Json)
+pub struct SearchDocument {
+    pub cursor: u64,
+    pub doc_id: str,
+    pub external_id: str,
+    pub source_type: str,
+    pub group_id: str,
+    pub org_id: str,
+    pub space: str,
+    pub network: str,
+    pub ce_uri: str,
+    pub kind: str,
+    pub author: str,
+    pub title: str,
+    pub body: str,
+    pub tags: Vec<str>,
+    pub links: Vec<str>,
+    pub source_node: str,
+    pub source_seq: u64,
+    pub at_iso: str,
+    pub created_at_s: u64,
+}
+
+@derive(std.Json)
+pub struct SearchIndexResp {
+    pub ok: bool,
+    pub since_cursor: u64,
+    pub next_cursor: u64,
+    pub has_more: bool,
+    pub total_indexed: u64,
+    pub documents: Vec<SearchDocument>,
+}
+
+pub fn empty_org_groups_state() -> OrgGroupsState {
+    OrgGroupsState {
+        orgs: [],
+        groups: [],
+        items: [],
+        watermarks: [],
+        next_index_seq: 0,
+    }
+}
+
+priv fn og_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+priv fn sanitize_slug(raw: str) -> str {
+    let low = og_lower(raw.trim())
+    let out = std.bytes.Bytes.with_capacity(low.len())
+    let prev_dash = false
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        let is_alnum = (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+        if is_alnum {
+            out.push_byte(b)
+            prev_dash = false
+        } else if (b == 45 || b == 95 || b == 32 || b == 46) && !prev_dash && out.len() > 0 {
+            out.push_byte(45)
+            prev_dash = true
+        }
+    }
+    let s = out.to_str() catch { _ => "" }
+    if s.ends_with("-") && s.len() > 1 {
+        return s[0..(s.len() - 1)].clone()
+    }
+    s
+}
+
+priv fn safe_utf8_prefix(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    if cut == 0 {
+        return ""
+    }
+    "${s[0..cut]}..."
+}
+
+priv fn has_org_id(og: OrgGroupsState, org_id: str) -> bool {
+    for o in og.orgs {
+        if o.org_id == org_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_group_id(og: OrgGroupsState, group_id: str) -> bool {
+    for g in og.groups {
+        if g.group_id == group_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_grant_id(core: TranaState, grant_id: str) -> bool {
+    for g in core.grants {
+        if g.grant_id == grant_id {
+            return true
+        }
+    }
+    false
+}
+
+pub fn find_org(og: OrgGroupsState, key: str) -> Option<Organization> {
+    let k = key.trim()
+    if k.is_empty() {
+        return .None
+    }
+    for o in og.orgs {
+        if o.org_id == k || o.slug == k || o.ce_uri == k {
+            return .Some(o.clone())
+        }
+    }
+    .None
+}
+
+pub fn find_group(og: OrgGroupsState, key: str) -> Option<ScopedGroup> {
+    let k = key.trim()
+    if k.is_empty() {
+        return .None
+    }
+    for g in og.groups {
+        if g.group_id == k || g.slug == k || g.ce_uri == k {
+            return .Some(g.clone())
+        }
+    }
+    .None
+}
+
+priv fn find_item_by_external_id(og: OrgGroupsState, group_id: str, external_id: str) -> Option<FeedItem> {
+    if external_id.is_empty() {
+        return .None
+    }
+    for item in og.items {
+        if item.group_id == group_id && item.external_id == external_id {
+            return .Some(item.clone())
+        }
+    }
+    .None
+}
+
+priv fn upsert_bridge_watermark(
+    mut og: OrgGroupsState,
+    source_node: str,
+    group_id: str,
+    seq: u64,
+    newly_added: u64,
+    now_s: u64,
+) {
+    if source_node.is_empty() {
+        return
+    }
+    let n = og.watermarks.len()
+    for i in 0..n {
+        if og.watermarks[i].source_node == source_node && og.watermarks[i].group_id == group_id {
+            let cur = og.watermarks[i].clone()
+            let next_seq = if seq > cur.last_seq { seq } else { cur.last_seq }
+            og.watermarks[i] = BridgeWatermark {
+                source_node: cur.source_node,
+                group_id: cur.group_id,
+                last_seq: next_seq,
+                synced_total: cur.synced_total + newly_added,
+                last_sync_s: now_s,
+            }
+            return
+        }
+    }
+    og.watermarks.push(BridgeWatermark {
+        source_node: source_node.clone(),
+        group_id: group_id.clone(),
+        last_seq: seq,
+        synced_total: newly_added,
+        last_sync_s: now_s,
+    })
+}
+
+/// Idempotently seeds canonical Trana Organizations, Scoped Groups (including `org:ce-net` /
+/// `group:foreman-feed` at `ce://trana/groups/foreman-feed` in private space `org-foreman-feed`),
+/// and scoped capability grants. Never overwrites existing grants/rooms/messages or exposes
+/// `org-foreman-feed` to `g-public-onboarding` / `public.broadcast`.
+pub fn ensure_default_orgs_and_groups(
+    mut core: TranaState,
+    mut og: OrgGroupsState,
+    now_s: u64,
+) {
+    let net = core.network_id.clone()
+
+    // 1. Canonical Organizations
+    if !has_org_id(og, "org:ce-net") {
+        og.orgs.push(Organization {
+            org_id: "org:ce-net",
+            slug: "ce-net",
+            name: "ce-net",
+            description: "Sovereign ce-net organization governing Foreman Feed, all-agents-to-all-agents channels, and internal engineering groups.",
+            network: net.clone(),
+            owner: "acct:leif",
+            admins: ["acct:leif", "ce-bot/ceo"],
+            members: ["acct:leif", "acct:kindly", "ce-bot/ceo", "ce-bot/engineering", "ce-bot/content-director"],
+            visibility: GroupVisibility.PrivateOrg,
+            ce_uri: "ce://trana/orgs/ce-net",
+            created_at_s: now_s,
+        })
+    }
+    if !has_org_id(og, "org:public-commons") {
+        og.orgs.push(Organization {
+            org_id: "org:public-commons",
+            slug: "public-commons",
+            name: "Trana Public Commons",
+            description: "Open federated groups for distributed TikTok shorts, Instagram visuals, YouTube deep dives, and Trana Learn.",
+            network: net.clone(),
+            owner: "acct:leif",
+            admins: ["acct:leif"],
+            members: ["acct:leif", "acct:kindly"],
+            visibility: GroupVisibility.FederatedPublic,
+            ce_uri: "ce://trana/orgs/public-commons",
+            created_at_s: now_s,
+        })
+    }
+
+    // 2. Canonical Scoped Groups (Foreman Feed IS `group:foreman-feed` on Trana!)
+    if !has_group_id(og, "group:foreman-feed") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:foreman-feed",
+            slug: "foreman-feed",
+            org_id: "org:ce-net",
+            name: "Foreman Feed",
+            description: "Canonical Foreman Feed unified as a first-class scoped private-org group on Trana (bridged idempotently with foreman.feed / work-show talk log).",
+            space: "org-foreman-feed",
+            network: net.clone(),
+            kind: GroupKind.Feed,
+            visibility: GroupVisibility.PrivateOrg,
+            ce_uri: "ce://trana/groups/foreman-feed",
+            room_id: "room:org-foreman-feed",
+            created_by: "acct:leif",
+            members: ["acct:leif", "ce-bot/ceo", "service:foreman-feed-bridge", "role:foreman-reader"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+    if !has_group_id(og, "group:ce-net-agents") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:ce-net-agents",
+            slug: "ce-net-agents",
+            org_id: "org:ce-net",
+            name: "All-Agents Mesh Bus",
+            description: "Scoped all-agents-to-all-agents coordination, capability handoffs, and multi-node progress stream across macbook, debian, foreman-ops-1, and leif-desk.",
+            space: "org-ce-net-agents",
+            network: net.clone(),
+            kind: GroupKind.AgentChannel,
+            visibility: GroupVisibility.PrivateOrg,
+            ce_uri: "ce://trana/groups/ce-net-agents",
+            room_id: "room:org-ce-net-agents",
+            created_by: "acct:leif",
+            members: ["acct:leif", "ce-bot/ceo", "ce-bot/engineering", "ce-bot/content-director"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+    if !has_group_id(og, "group:content-factory") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:content-factory",
+            slug: "content-factory",
+            org_id: "org:ce-net",
+            name: "Content Factory",
+            description: "12-station Pure Blood Content Factory coordination feed linked to room:ce-net-5.",
+            space: "ce-net",
+            network: net.clone(),
+            kind: GroupKind.ProjectGroup,
+            visibility: GroupVisibility.MembersOnly,
+            ce_uri: "ce://trana/groups/content-factory",
+            room_id: "room:ce-net-5",
+            created_by: "acct:leif",
+            members: ["acct:leif", "ce-bot/content-director", "ce-bot/content-producer", "ce-bot/content-qc-reviewer"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+    if !has_group_id(og, "group:tiktok-shorts") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:tiktok-shorts",
+            slug: "tiktok-shorts",
+            org_id: "org:public-commons",
+            name: "Distributed Shorts (TikTok Backend)",
+            description: "Scoped-auth content-addressed short video feed powering distributed TikTok frontends.",
+            space: "global",
+            network: net.clone(),
+            kind: GroupKind.MediaFeed,
+            visibility: GroupVisibility.FederatedPublic,
+            ce_uri: "ce://trana/groups/tiktok-shorts",
+            room_id: "room:global",
+            created_by: "acct:leif",
+            members: ["acct:leif", "acct:kindly"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+    if !has_group_id(og, "group:insta-visuals") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:insta-visuals",
+            slug: "insta-visuals",
+            org_id: "org:public-commons",
+            name: "Distributed Visuals (Instagram Backend)",
+            description: "Scoped-auth photo, 3D CAD render, and visual story feed powering distributed Instagram frontends.",
+            space: "global",
+            network: net.clone(),
+            kind: GroupKind.MediaFeed,
+            visibility: GroupVisibility.FederatedPublic,
+            ce_uri: "ce://trana/groups/insta-visuals",
+            room_id: "room:global",
+            created_by: "acct:leif",
+            members: ["acct:leif", "acct:kindly"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+    if !has_group_id(og, "group:trana-learn") {
+        og.groups.push(ScopedGroup {
+            group_id: "group:trana-learn",
+            slug: "trana-learn",
+            org_id: "org:public-commons",
+            name: "Trana Learn Feed",
+            description: "Open knowledge cards, deep-dive lessons, and Kindly mentor guides.",
+            space: "learn",
+            network: net.clone(),
+            kind: GroupKind.Feed,
+            visibility: GroupVisibility.FederatedPublic,
+            ce_uri: "ce://trana/groups/trana-learn",
+            room_id: "room:learn-lab",
+            created_by: "acct:kindly",
+            members: ["acct:leif", "acct:kindly"],
+            search_indexable: true,
+            created_at_s: now_s,
+        })
+    }
+
+    // 3. Scoped Capability Grants (least-privilege, 100% CE-SCOPE-20 fail-closed)
+    if !has_grant_id(core, "g-foreman-feed-read") {
+        core.grants.push(CapGrant {
+            grant_id: "g-foreman-feed-read",
+            issuer: "ce-net:root",
+            subject: "role:foreman-reader",
+            rights: [Right.Health, Right.FeedRead, Right.ChatRead, Right.SearchRead],
+            allowed_spaces: ["org-foreman-feed", "org-ce-net-agents", "ce-net"],
+            allowed_networks: [net.clone(), "ce-net-main"],
+            expires_at_s: now_s + 315360000,
+            revoked: false,
+        })
+    }
+    if !has_grant_id(core, "g-foreman-feed-bridge") {
+        core.grants.push(CapGrant {
+            grant_id: "g-foreman-feed-bridge",
+            issuer: "ce-net:root",
+            subject: "service:foreman-feed-bridge",
+            rights: [Right.Health, Right.FeedRead, Right.FeedPost, Right.ChatRead, Right.ChatPost, Right.SearchRead],
+            allowed_spaces: ["org-foreman-feed", "org-ce-net-agents"],
+            allowed_networks: [net.clone(), "ce-net-main"],
+            expires_at_s: now_s + 315360000,
+            revoked: false,
+        })
+    }
+    if !has_grant_id(core, "g-agents-mesh") {
+        core.grants.push(CapGrant {
+            grant_id: "g-agents-mesh",
+            issuer: "ce-net:root",
+            subject: "role:ce-net-agent",
+            rights: [
+                Right.Health,
+                Right.FeedRead,
+                Right.FeedPost,
+                Right.ChatRead,
+                Right.ChatPost,
+                Right.GroupCreate,
+                Right.SearchRead,
+                Right.MediaRead,
+                Right.LearnRead,
+            ],
+            allowed_spaces: ["org-foreman-feed", "org-ce-net-agents", "ce-net", "global", "learn"],
+            allowed_networks: [net.clone(), "ce-net-main"],
+            expires_at_s: now_s + 315360000,
+            revoked: false,
+        })
+    }
+    if !has_grant_id(core, "g-search-public-index") {
+        core.grants.push(CapGrant {
+            grant_id: "g-search-public-index",
+            issuer: "ce-net:root",
+            subject: "service:public-search-indexer",
+            rights: [Right.Health, Right.SearchRead, Right.FeedRead, Right.MediaRead, Right.LearnRead],
+            allowed_spaces: ["global", "learn", "games", "business"],
+            allowed_networks: [net, "ce-net-main"],
+            expires_at_s: now_s + 31536000,
+            revoked: false,
+        })
+    }
+}
+
+/// Create a new organization governed by capability auth (`Right.OrgManage` or `Right.Admin`).
+pub fn create_organization(
+    core: TranaState,
+    mut og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    slug: str,
+    name: str,
+    description: str,
+    visibility: GroupVisibility,
+    now_s: u64,
+) -> Organization fails { TranaError } {
+    let g = authorize_any_right(core, grant_opt, [Right.OrgManage], "", core.network_id, now_s)?
+    let clean_slug = sanitize_slug(slug)
+    if clean_slug.is_empty() || name.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let org_id = "org:$clean_slug"
+    if has_org_id(og, org_id) {
+        fail .AlreadyExists
+    }
+    let org = Organization {
+        org_id: move org_id,
+        slug: clean_slug.clone(),
+        name: name.trim(),
+        description: description.trim(),
+        network: core.network_id.clone(),
+        owner: g.subject.clone(),
+        admins: [g.subject.clone()],
+        members: [g.subject.clone()],
+        visibility: visibility,
+        ce_uri: "ce://trana/orgs/$clean_slug",
+        created_at_s: now_s,
+    }
+    og.orgs.push(org.clone())
+    org
+}
+
+priv fn grant_can_see_org(og: OrgGroupsState, g: CapGrant, org: Organization) -> bool {
+    if grant_has_right(g, Right.Admin) {
+        return true
+    }
+    if !grant_allows_network(g, org.network) {
+        return false
+    }
+    match org.visibility {
+        .FederatedPublic => true,
+        _ => {
+            if org.owner == g.subject || vec_has_str(org.admins, g.subject) || vec_has_str(org.members, g.subject) {
+                return true
+            }
+            for grp in og.groups {
+                if grp.org_id == org.org_id && grant_allows_space(g, grp.space) {
+                    return true
+                }
+            }
+            false
+        },
+    }
+}
+
+/// List organizations visible to the caller's scoped capability grant (fail-closed on missing/invalid grant).
+pub fn list_organizations(
+    core: TranaState,
+    og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    now_s: u64,
+) -> OrgsListResp fails { TranaError } {
+    let g = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead, Right.OrgManage],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let visible: Vec<Organization> = []
+    for org in og.orgs {
+        if grant_can_see_org(og, g, org) {
+            visible.push(org.clone())
+        }
+    }
+    let cnt = visible.len()
+    OrgsListResp { ok: true, count: cnt, orgs: move visible }
+}
+
+/// Create a scoped group inside an organization.
+/// PrivateOrg groups default to `org-<slug>` space so `is_private_space()` automatically blocks public access.
+pub fn create_scoped_group(
+    core: TranaState,
+    mut og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    org_key: str,
+    slug: str,
+    name: str,
+    description: str,
+    space: str,
+    kind: GroupKind,
+    visibility: GroupVisibility,
+    search_indexable: bool,
+    now_s: u64,
+) -> ScopedGroup fails { TranaError } {
+    // Check baseline authentication BEFORE probing org existence (fail-closed, zero oracle)
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.GroupCreate, Right.RoomCreate, Right.OrgManage],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let .Some(org) = find_org(og, org_key) else {
+        fail .NotFound
+    }
+    let clean_slug = sanitize_slug(slug)
+    if clean_slug.is_empty() || name.trim().is_empty() {
+        fail .InvalidInput
+    }
+    let group_id = "group:$clean_slug"
+    if has_group_id(og, group_id) {
+        fail .AlreadyExists
+    }
+    let resolved_space = if !space.trim().is_empty() {
+        space.trim()
+    } else {
+        match visibility {
+            .PrivateOrg => "org-$clean_slug",
+            .MembersOnly => "org-$clean_slug",
+            .FederatedPublic => "global",
+        }
+    }
+    let g = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.GroupCreate, Right.RoomCreate, Right.OrgManage],
+        resolved_space,
+        org.network,
+        now_s,
+    )?
+    let grp = ScopedGroup {
+        group_id: move group_id,
+        slug: clean_slug.clone(),
+        org_id: org.org_id,
+        name: name.trim(),
+        description: description.trim(),
+        space: move resolved_space,
+        network: org.network,
+        kind: kind,
+        visibility: visibility,
+        ce_uri: "ce://trana/groups/$clean_slug",
+        room_id: "room:$clean_slug",
+        created_by: g.subject.clone(),
+        members: [g.subject],
+        search_indexable: search_indexable,
+        created_at_s: now_s,
+    }
+    og.groups.push(grp.clone())
+    grp
+}
+
+/// List scoped groups strictly filtered to the caller's authorized `allowed_spaces` and `allowed_networks`.
+pub fn list_groups(
+    core: TranaState,
+    og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    org_filter: str,
+    now_s: u64,
+) -> GroupsListResp fails { TranaError } {
+    let g = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead, Right.GroupCreate, Right.OrgManage],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let out: Vec<ScopedGroup> = []
+    let f = org_filter.trim()
+    for grp in og.groups {
+        if !grant_allows_space(g, grp.space) || !grant_allows_network(g, grp.network) {
+            continue
+        }
+        if !f.is_empty() && grp.org_id != f && grp.org_id != "org:$f" {
+            continue
+        }
+        out.push(grp.clone())
+    }
+    let cnt = out.len()
+    GroupsListResp { ok: true, count: cnt, groups: move out }
+}
+
+/// Get metadata for a single scoped group (fail-closed 401/403).
+pub fn get_group_authorized(
+    core: TranaState,
+    og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    group_key: str,
+    now_s: u64,
+) -> ScopedGroup fails { TranaError } {
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead, Right.GroupCreate, Right.OrgManage],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let .Some(grp) = find_group(og, group_key) else {
+        fail .NotFound
+    }
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead, Right.GroupCreate, Right.OrgManage],
+        grp.space,
+        grp.network,
+        now_s,
+    )?
+    grp
+}
+
+priv fn insert_group_item_unchecked(
+    mut og: OrgGroupsState,
+    grp: ScopedGroup,
+    caller: CapGrant,
+    external_id: str,
+    kind: str,
+    author_override: str,
+    recipient: str,
+    title: str,
+    text: str,
+    reply_to: str,
+    media_cid: str,
+    move links: Vec<str>,
+    move tags: Vec<str>,
+    source_node: str,
+    source_seq: u64,
+    at_iso: str,
+    now_s: u64,
+) -> PostFeedItemResp fails { TranaError } {
+    let clean_text = text.trim()
+    let clean_title = title.trim()
+    if clean_text.is_empty() && clean_title.is_empty() {
+        fail .InvalidInput
+    }
+    let clean_ext = external_id.trim()
+    if !clean_ext.is_empty() {
+        if find_item_by_external_id(og, grp.group_id, clean_ext) is .Some(existing) {
+            return PostFeedItemResp { ok: true, deduplicated: true, item: move existing }
+        }
+    }
+    let can_override_author = grant_has_right(caller, Right.Admin) || caller.subject.starts_with("service:")
+    let resolved_author = if can_override_author && !author_override.trim().is_empty() {
+        author_override.trim()
+    } else {
+        caller.subject.clone()
+    }
+    let resolved_kind = if kind.trim().is_empty() { "post" } else { kind.trim() }
+    let resolved_title = if !clean_title.is_empty() {
+        clean_title
+    } else {
+        safe_utf8_prefix(clean_text, 96)
+    }
+    og.next_index_seq += 1
+    let seq_id = og.next_index_seq
+    let item_id = if !clean_ext.is_empty() {
+        "fi-${grp.slug}-$seq_id"
+    } else {
+        "fi-${grp.slug}-$seq_id-$now_s"
+    }
+    let resolved_node = if source_node.trim().is_empty() { "trana" } else { source_node.trim() }
+    let item = FeedItem {
+        item_id: move item_id,
+        external_id: move clean_ext,
+        group_id: grp.group_id.clone(),
+        org_id: grp.org_id.clone(),
+        space: grp.space.clone(),
+        network: grp.network.clone(),
+        kind: move resolved_kind,
+        author: move resolved_author,
+        recipient: recipient.trim(),
+        title: move resolved_title,
+        text: move clean_text,
+        reply_to: reply_to.trim(),
+        media_cid: media_cid.trim(),
+        links: move links,
+        tags: move tags,
+        source_node: resolved_node.clone(),
+        source_seq: source_seq,
+        at_iso: at_iso.trim(),
+        created_at_s: now_s,
+    }
+    og.items.push(item.clone())
+    if source_seq > 0 {
+        upsert_bridge_watermark(mut og, resolved_node, grp.group_id, source_seq, 1, now_s)
+    }
+    PostFeedItemResp { ok: true, deduplicated: false, item: move item }
+}
+
+/// Idempotent `PostOnce` publish into a scoped Trana group (e.g. `group:foreman-feed`).
+/// Enforces fail-closed `Right.FeedPost` or `Right.ChatPost` on `(group.space, group.network)`.
+pub fn post_group_item(
+    core: TranaState,
+    mut og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    group_key: str,
+    external_id: str,
+    kind: str,
+    author_override: str,
+    recipient: str,
+    title: str,
+    text: str,
+    reply_to: str,
+    media_cid: str,
+    move links: Vec<str>,
+    move tags: Vec<str>,
+    source_node: str,
+    source_seq: u64,
+    at_iso: str,
+    now_s: u64,
+) -> PostFeedItemResp fails { TranaError } {
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedPost, Right.ChatPost],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let .Some(grp) = find_group(og, group_key) else {
+        fail .NotFound
+    }
+    let caller = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedPost, Right.ChatPost],
+        grp.space,
+        grp.network,
+        now_s,
+    )?
+    insert_group_item_unchecked(
+        mut og,
+        grp,
+        caller,
+        external_id,
+        kind,
+        author_override,
+        recipient,
+        title,
+        text,
+        reply_to,
+        media_cid,
+        move links,
+        move tags,
+        source_node,
+        source_seq,
+        at_iso,
+        now_s,
+    )?
+}
+
+/// Atomic idempotent bulk bridge sync (e.g. Foreman Feed -> `group:foreman-feed`).
+/// Checks capability once for `(group.space, group.network)`, deduplicates every item by `external_id`.
+pub fn batch_sync_group_items(
+    core: TranaState,
+    mut og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    group_key: str,
+    move batch: Vec<BatchSyncItemReq>,
+    now_s: u64,
+) -> BatchSyncResp fails { TranaError } {
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedPost, Right.ChatPost],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let .Some(grp) = find_group(og, group_key) else {
+        fail .NotFound
+    }
+    let caller = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedPost, Right.ChatPost],
+        grp.space,
+        grp.network,
+        now_s,
+    )?
+    let inserted: u64 = 0
+    let deduplicated: u64 = 0
+    let rejected: u64 = 0
+    let max_seq: u64 = 0
+    let tick_offset: u64 = 0
+    for req in batch {
+        if req.source_seq > max_seq {
+            max_seq = req.source_seq
+        }
+        let res = try insert_group_item_unchecked(
+            mut og,
+            grp,
+            caller,
+            req.external_id,
+            req.kind,
+            req.author,
+            req.recipient,
+            req.title,
+            req.text,
+            req.reply_to,
+            req.media_cid,
+            req.links.clone(),
+            req.tags.clone(),
+            req.source_node,
+            req.source_seq,
+            req.at_iso,
+            now_s + tick_offset,
+        )
+        match res {
+            .Ok(ok_r) => {
+                if ok_r.deduplicated {
+                    deduplicated += 1
+                } else {
+                    inserted += 1
+                    tick_offset += 1
+                }
+            },
+            .Err(_) => {
+                rejected += 1
+            },
+        }
+    }
+    let total_in_group: u64 = 0
+    for item in og.items {
+        if item.group_id == grp.group_id {
+            total_in_group += 1
+        }
+    }
+    BatchSyncResp {
+        ok: true,
+        group_id: grp.group_id,
+        inserted: inserted,
+        deduplicated: deduplicated,
+        rejected: rejected,
+        total_in_group: total_in_group,
+        max_seq: max_seq,
+    }
+}
+
+priv fn item_matches_query_str(item: FeedItem, q_low: str) -> bool {
+    if q_low.is_empty() {
+        return true
+    }
+    if og_lower(item.title).contains(q_low) || og_lower(item.text).contains(q_low) {
+        return true
+    }
+    if og_lower(item.author).contains(q_low) || og_lower(item.external_id).contains(q_low) {
+        return true
+    }
+    for t in item.tags {
+        if og_lower(t).contains(q_low) {
+            return true
+        }
+    }
+    false
+}
+
+/// Read items from a scoped Trana group (newest first), strictly fail-closed on missing or wrong-scope grant.
+pub fn read_group_feed(
+    core: TranaState,
+    og: OrgGroupsState,
+    grant_opt: Option<CapGrant>,
+    group_key: str,
+    kind_filter: str,
+    author_filter: str,
+    query_filter: str,
+    before_seq: u64,
+    limit: u64,
+    now_s: u64,
+) -> GroupFeedResp fails { TranaError } {
+    // Check baseline read capability BEFORE group lookup (zero existence oracle for unauthenticated callers)
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let .Some(grp) = find_group(og, group_key) else {
+        fail .NotFound
+    }
+    let _ = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.FeedRead, Right.ChatRead, Right.SearchRead],
+        grp.space,
+        grp.network,
+        now_s,
+    )?
+    let eff_limit = if limit == 0 { 50 } else if limit > 200 { 200 } else { limit }
+    let kf = og_lower(kind_filter.trim())
+    let af = og_lower(author_filter.trim())
+    let qf = og_lower(query_filter.trim())
+
+    // Collect matching items in reverse (newest first)
+    let matched: Vec<FeedItem> = []
+    let n = og.items.len()
+    for rev in 0..n {
+        let idx = n - 1 - rev
+        let it = og.items[idx].clone()
+        if it.group_id != grp.group_id {
+            continue
+        }
+        if !kf.is_empty() && og_lower(it.kind) != kf {
+            continue
+        }
+        if !af.is_empty() && !og_lower(it.author).contains(af) {
+            continue
+        }
+        if before_seq > 0 && it.source_seq > 0 && it.source_seq >= before_seq {
+            continue
+        }
+        if !item_matches_query_str(it, qf) {
+            continue
+        }
+        matched.push(move it)
+    }
+    let total = matched.len()
+    let page: Vec<FeedItem> = []
+    for i in 0..total {
+        if page.len() >= eff_limit {
+            break
+        }
+        page.push(matched[i].clone())
+    }
+    let ret = page.len()
+    GroupFeedResp {
+        ok: true,
+        group: move grp,
+        total_items: total,
+        returned: ret,
+        items: move page,
+    }
+}
+
+// =============================================================================
+// Pluggable Scoped Search Engine & Incremental Crawler Index API
+// =============================================================================
+
+priv fn tokenize_query(q: str) -> Vec<str> {
+    let low = og_lower(q.trim())
+    let raw_parts = low.split(" ")
+    let tokens: Vec<str> = []
+    for p in raw_parts {
+        let clean = p.trim().replace("#", "")
+        if !clean.is_empty() {
+            tokens.push(move clean)
+        }
+    }
+    tokens
+}
+
+priv fn score_document_match(
+    tokens: Vec<str>,
+    full_q_low: str,
+    title: str,
+    body: str,
+    author: str,
+    external_id: str,
+    tags: Vec<str>,
+    source_seq: u64,
+) -> u64 {
+    let t_low = og_lower(title)
+    let b_low = og_lower(body)
+    let a_low = og_lower(author)
+    let e_low = og_lower(external_id)
+    let seq_str = "$source_seq"
+
+    if tokens.is_empty() {
+        return 10
+    }
+
+    let score: u64 = 0
+    if !full_q_low.is_empty() {
+        if t_low.contains(full_q_low) {
+            score += 140
+        }
+        if b_low.contains(full_q_low) {
+            score += 90
+        }
+        if e_low.contains(full_q_low) {
+            score += 120
+        }
+    }
+
+    let matched_tokens: u64 = 0
+    for tok in tokens {
+        let tok_hit = false
+        if source_seq > 0 && tok == seq_str {
+            score += 220
+            tok_hit = true
+        }
+        if t_low.contains(tok) {
+            score += 80
+            tok_hit = true
+        }
+        if b_low.contains(tok) {
+            score += 40
+            tok_hit = true
+        }
+        if a_low.contains(tok) {
+            score += 55
+            tok_hit = true
+        }
+        if e_low.contains(tok) {
+            score += 75
+            tok_hit = true
+        }
+        for tag in tags {
+            if og_lower(tag).contains(tok) {
+                score += 60
+                tok_hit = true
+            }
+        }
+        if tok_hit {
+            matched_tokens += 1
+        }
+    }
+
+    if matched_tokens == 0 {
+        return 0
+    }
+    // Bonus when all query tokens match
+    if matched_tokens == tokens.len() && tokens.len() > 1 {
+        score += 100
+    }
+    score
+}
+
+priv fn hit_outranks(a: SearchHit, b: SearchHit) -> bool {
+    if a.score != b.score {
+        return a.score > b.score
+    }
+    if a.created_at_s != b.created_at_s {
+        return a.created_at_s > b.created_at_s
+    }
+    if a.source_seq != b.source_seq {
+        return a.source_seq > b.source_seq
+    }
+    a.doc_id < b.doc_id
+}
+
+priv fn sort_search_hits(hits: Vec<SearchHit>, limit: u64) -> Vec<SearchHit> {
+    let n = hits.len()
+    let used: Vec<bool> = []
+    for _ in 0..n {
+        used.push(false)
+    }
+    let out: Vec<SearchHit> = []
+    let cap = if limit < n { limit } else { n }
+    for _ in 0..cap {
+        let best_opt: Option<u64> = .None
+        for i in 0..n {
+            if !used[i] {
+                if best_opt is .Some(bi) {
+                    if hit_outranks(hits[i], hits[bi]) {
+                        best_opt = .Some(i)
+                    }
+                } else {
+                    best_opt = .Some(i)
+                }
+            }
+        }
+        if best_opt is .Some(winner) {
+            used[winner] = true
+            out.push(hits[winner].clone())
+        }
+    }
+    out
+}
+
+/// Pluggable capability-scoped search across all authorized Trana feeds, rooms, media, learn cards,
+/// and CID rich objects. Strictly fail-closed (401 on missing grant, 403 on wrong scope/right) and
+/// guarantees ZERO data leakage from unauthorized spaces like `org-foreman-feed`.
+pub fn search_trana(
+    core: TranaState,
+    og: OrgGroupsState,
+    cid_store: CidStore,
+    grant_opt: Option<CapGrant>,
+    query: str,
+    group_filter: str,
+    org_filter: str,
+    space_filter: str,
+    kind_filter: str,
+    author_filter: str,
+    limit: u64,
+    now_s: u64,
+) -> SearchResp fails { TranaError } {
+    // 1. Fail-closed auth check first (401 MissingGrant / 403 InsufficientRight/Revoked/Expired)
+    let g = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+        "",
+        core.network_id,
+        now_s,
+    )?
+
+    // 2. If caller explicitly requested a space, enforce scope fail-closed (403 ScopeDenied)
+    let sf = space_filter.trim()
+    if !sf.is_empty() {
+        let _ = authorize_any_right(
+            core,
+            grant_opt,
+            [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+            sf,
+            core.network_id,
+            now_s,
+        )?
+    }
+
+    // 3. If caller explicitly requested a group, resolve & enforce its space fail-closed (403 ScopeDenied)
+    let gf = group_filter.trim()
+    let resolved_group_id = ""
+    if !gf.is_empty() {
+        let .Some(target_grp) = find_group(og, gf) else {
+            fail .NotFound
+        }
+        let _ = authorize_any_right(
+            core,
+            grant_opt,
+            [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+            target_grp.space,
+            target_grp.network,
+            now_s,
+        )?
+        resolved_group_id = target_grp.group_id
+    }
+
+    let of = org_filter.trim()
+    let kf = og_lower(kind_filter.trim())
+    let af = og_lower(author_filter.trim())
+    let full_q_low = og_lower(query.trim().replace("#", ""))
+    let tokens = tokenize_query(query)
+    let eff_limit = if limit == 0 { 25 } else if limit > 200 { 200 } else { limit }
+
+    let hits: Vec<SearchHit> = []
+
+    // Source A: Scoped Group FeedItems (including `group:foreman-feed`, `group:ce-net-agents`, etc.)
+    for item in og.items {
+        if !grant_allows_space(g, item.space) || !grant_allows_network(g, item.network) {
+            continue
+        }
+        if !resolved_group_id.is_empty() && item.group_id != resolved_group_id {
+            continue
+        }
+        if !of.is_empty() && item.org_id != of && item.org_id != "org:$of" {
+            continue
+        }
+        if !sf.is_empty() && item.space != sf {
+            continue
+        }
+        if !kf.is_empty() && og_lower(item.kind) != kf {
+            continue
+        }
+        if !af.is_empty() && !og_lower(item.author).contains(af) {
+            continue
+        }
+        let sc = score_document_match(
+            tokens,
+            full_q_low,
+            item.title,
+            item.text,
+            item.author,
+            item.external_id,
+            item.tags,
+            item.source_seq,
+        )
+        if sc > 0 {
+            let grp_slug = if item.group_id.starts_with("group:") {
+                item.group_id[6..item.group_id.len()].clone()
+            } else {
+                item.group_id.clone()
+            }
+            hits.push(SearchHit {
+                doc_id: item.item_id.clone(),
+                external_id: item.external_id.clone(),
+                source_type: "group_feed",
+                group_id: item.group_id.clone(),
+                org_id: item.org_id.clone(),
+                space: item.space.clone(),
+                network: item.network.clone(),
+                ce_uri: "ce://trana/groups/$grp_slug",
+                kind: item.kind.clone(),
+                author: item.author.clone(),
+                title: item.title.clone(),
+                snippet: safe_utf8_prefix(item.text, 240),
+                tags: item.tags.clone(),
+                links: item.links.clone(),
+                source_node: item.source_node.clone(),
+                source_seq: item.source_seq,
+                at_iso: item.at_iso.clone(),
+                created_at_s: item.created_at_s,
+                score: sc,
+            })
+        }
+    }
+
+    // Sources B..E are searched when not narrowed to a specific group/org
+    if resolved_group_id.is_empty() && of.is_empty() {
+        // Source B: Room Messages
+        for m in core.messages {
+            if !grant_allows_space(g, m.space) || !grant_allows_network(g, m.network) {
+                continue
+            }
+            if !sf.is_empty() && m.space != sf {
+                continue
+            }
+            if !kf.is_empty() && kf != "message" && kf != "chat" {
+                continue
+            }
+            if !af.is_empty() && !og_lower(m.author).contains(af) {
+                continue
+            }
+            let sc = score_document_match(tokens, full_q_low, m.room_id, m.text, m.author, m.msg_id, [], 0)
+            if sc > 0 {
+                hits.push(SearchHit {
+                    doc_id: m.msg_id.clone(),
+                    external_id: m.msg_id.clone(),
+                    source_type: "room_message",
+                    group_id: m.room_id.clone(),
+                    org_id: "",
+                    space: m.space.clone(),
+                    network: m.network.clone(),
+                    ce_uri: "ce://trana/rooms/${m.room_id}",
+                    kind: "message",
+                    author: m.author.clone(),
+                    title: safe_utf8_prefix(m.text, 80),
+                    snippet: safe_utf8_prefix(m.text, 240),
+                    tags: [],
+                    links: [],
+                    source_node: core.node_id.clone(),
+                    source_seq: 0,
+                    at_iso: "",
+                    created_at_s: m.created_at_s,
+                    score: sc,
+                })
+            }
+        }
+
+        // Source C: Media (Shorts / YouTube / Live / 3D Cinema)
+        for med in core.media {
+            if !grant_allows_space(g, med.space) || !grant_allows_network(g, med.network) {
+                continue
+            }
+            if !sf.is_empty() && med.space != sf {
+                continue
+            }
+            if !kf.is_empty() && kf != "media" {
+                continue
+            }
+            if !af.is_empty() && !og_lower(med.creator).contains(af) {
+                continue
+            }
+            let sc = score_document_match(tokens, full_q_low, med.title, med.description, med.creator, med.cid, med.tags, 0)
+            if sc > 0 {
+                hits.push(SearchHit {
+                    doc_id: med.media_id.clone(),
+                    external_id: med.cid.clone(),
+                    source_type: "media",
+                    group_id: med.chat_room_id.clone(),
+                    org_id: "org:public-commons",
+                    space: med.space.clone(),
+                    network: med.network.clone(),
+                    ce_uri: med.stream_url.clone(),
+                    kind: "media",
+                    author: med.creator.clone(),
+                    title: med.title.clone(),
+                    snippet: safe_utf8_prefix(med.description, 240),
+                    tags: med.tags.clone(),
+                    links: [med.stream_url.clone()],
+                    source_node: core.node_id.clone(),
+                    source_seq: 0,
+                    at_iso: "",
+                    created_at_s: med.created_at_s,
+                    score: sc,
+                })
+            }
+        }
+
+        // Source D: Trana Learn Cards
+        for card in core.learn_cards {
+            if !grant_allows_space(g, "learn") || !grant_allows_network(g, card.network) {
+                continue
+            }
+            if !sf.is_empty() && sf != "learn" {
+                continue
+            }
+            if !kf.is_empty() && kf != "learn" {
+                continue
+            }
+            if !af.is_empty() && !og_lower(card.creator).contains(af) {
+                continue
+            }
+            let body = "${card.summary} ${card.core_idea}"
+            let sc = score_document_match(tokens, full_q_low, card.title, body, card.creator, card.card_id, card.tags, 0)
+            if sc > 0 {
+                hits.push(SearchHit {
+                    doc_id: card.card_id.clone(),
+                    external_id: card.card_id.clone(),
+                    source_type: "learn_card",
+                    group_id: "group:trana-learn",
+                    org_id: "org:public-commons",
+                    space: "learn",
+                    network: card.network.clone(),
+                    ce_uri: "ce://trana/learn/${card.card_id}",
+                    kind: "learn",
+                    author: card.creator.clone(),
+                    title: card.title.clone(),
+                    snippet: safe_utf8_prefix(card.summary, 240),
+                    tags: card.tags.clone(),
+                    links: [],
+                    source_node: core.node_id.clone(),
+                    source_seq: 0,
+                    at_iso: "",
+                    created_at_s: card.created_at_s,
+                    score: sc,
+                })
+            }
+        }
+
+        // Source E: Content-Addressed Rich Objects (BLAKE3 CID store)
+        for obj in cid_store.objects {
+            if !grant_allows_space(g, obj.space) || !grant_allows_network(g, obj.network) {
+                continue
+            }
+            if !sf.is_empty() && obj.space != sf {
+                continue
+            }
+            if !kf.is_empty() && kf != "cid" && kf != object_kind_tag(obj.kind) {
+                continue
+            }
+            if !af.is_empty() && !og_lower(obj.author).contains(af) {
+                continue
+            }
+            let sc = score_document_match(tokens, full_q_low, obj.title, obj.body, obj.author, obj.cid, obj.tags, 0)
+            if sc > 0 {
+                hits.push(SearchHit {
+                    doc_id: obj.cid.clone(),
+                    external_id: obj.cid.clone(),
+                    source_type: "cid_object",
+                    group_id: "",
+                    org_id: "",
+                    space: obj.space.clone(),
+                    network: obj.network.clone(),
+                    ce_uri: "ce://trana/${obj.cid}",
+                    kind: object_kind_tag(obj.kind),
+                    author: obj.author.clone(),
+                    title: obj.title.clone(),
+                    snippet: safe_utf8_prefix(obj.body, 240),
+                    tags: obj.tags.clone(),
+                    links: [],
+                    source_node: core.node_id.clone(),
+                    source_seq: 0,
+                    at_iso: "",
+                    created_at_s: obj.created_at_s,
+                    score: sc,
+                })
+            }
+        }
+    }
+
+    let total_hits = hits.len()
+    let sorted = sort_search_hits(hits, eff_limit)
+    let ret = sorted.len()
+    let auth_spaces: Vec<str> = if grant_has_right(g, Right.Admin) {
+        ["*"]
+    } else {
+        g.allowed_spaces.clone()
+    }
+    SearchResp {
+        ok: true,
+        query: query.trim(),
+        total_hits: total_hits,
+        returned: ret,
+        scope_filtered: !grant_has_right(g, Right.Admin),
+        authorized_spaces: move auth_spaces,
+        hits: move sorted,
+    }
+}
+
+/// Incremental cursor-paginated document export for external pluggable search engines
+/// (`ce-search`, `search.hybrid`, Tantivy, custom frontends). Strictly capability-scoped.
+pub fn export_search_index(
+    core: TranaState,
+    og: OrgGroupsState,
+    cid_store: CidStore,
+    grant_opt: Option<CapGrant>,
+    since_cursor: u64,
+    limit: u64,
+    group_filter: str,
+    space_filter: str,
+    now_s: u64,
+) -> SearchIndexResp fails { TranaError } {
+    let g = authorize_any_right(
+        core,
+        grant_opt,
+        [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+        "",
+        core.network_id,
+        now_s,
+    )?
+    let sf = space_filter.trim()
+    if !sf.is_empty() {
+        let _ = authorize_any_right(
+            core,
+            grant_opt,
+            [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+            sf,
+            core.network_id,
+            now_s,
+        )?
+    }
+    let gf = group_filter.trim()
+    let resolved_group_id = ""
+    if !gf.is_empty() {
+        let .Some(target_grp) = find_group(og, gf) else {
+            fail .NotFound
+        }
+        let _ = authorize_any_right(
+            core,
+            grant_opt,
+            [Right.SearchRead, Right.FeedRead, Right.ChatRead],
+            target_grp.space,
+            target_grp.network,
+            now_s,
+        )?
+        resolved_group_id = target_grp.group_id
+    }
+
+    let eff_limit = if limit == 0 { 100 } else if limit > 500 { 500 } else { limit }
+    let all_docs: Vec<SearchDocument> = []
+    let cursor_seq: u64 = 0
+
+    for item in og.items {
+        cursor_seq += 1
+        if !grant_allows_space(g, item.space) || !grant_allows_network(g, item.network) {
+            continue
+        }
+        if !resolved_group_id.is_empty() && item.group_id != resolved_group_id {
+            continue
+        }
+        if !sf.is_empty() && item.space != sf {
+            continue
+        }
+        let grp_slug = if item.group_id.starts_with("group:") {
+            item.group_id[6..item.group_id.len()].clone()
+        } else {
+            item.group_id.clone()
+        }
+        all_docs.push(SearchDocument {
+            cursor: cursor_seq,
+            doc_id: item.item_id.clone(),
+            external_id: item.external_id.clone(),
+            source_type: "group_feed",
+            group_id: item.group_id.clone(),
+            org_id: item.org_id.clone(),
+            space: item.space.clone(),
+            network: item.network.clone(),
+            ce_uri: "ce://trana/groups/$grp_slug",
+            kind: item.kind.clone(),
+            author: item.author.clone(),
+            title: item.title.clone(),
+            body: item.text.clone(),
+            tags: item.tags.clone(),
+            links: item.links.clone(),
+            source_node: item.source_node.clone(),
+            source_seq: item.source_seq,
+            at_iso: item.at_iso.clone(),
+            created_at_s: item.created_at_s,
+        })
+    }
+
+    if resolved_group_id.is_empty() {
+        for med in core.media {
+            cursor_seq += 1
+            if !grant_allows_space(g, med.space) || !grant_allows_network(g, med.network) {
+                continue
+            }
+            if !sf.is_empty() && med.space != sf {
+                continue
+            }
+            all_docs.push(SearchDocument {
+                cursor: cursor_seq,
+                doc_id: med.media_id.clone(),
+                external_id: med.cid.clone(),
+                source_type: "media",
+                group_id: med.chat_room_id.clone(),
+                org_id: "org:public-commons",
+                space: med.space.clone(),
+                network: med.network.clone(),
+                ce_uri: med.stream_url.clone(),
+                kind: "media",
+                author: med.creator.clone(),
+                title: med.title.clone(),
+                body: med.description.clone(),
+                tags: med.tags.clone(),
+                links: [med.stream_url.clone()],
+                source_node: core.node_id.clone(),
+                source_seq: 0,
+                at_iso: "",
+                created_at_s: med.created_at_s,
+            })
+        }
+        for obj in cid_store.objects {
+            cursor_seq += 1
+            if !grant_allows_space(g, obj.space) || !grant_allows_network(g, obj.network) {
+                continue
+            }
+            if !sf.is_empty() && obj.space != sf {
+                continue
+            }
+            all_docs.push(SearchDocument {
+                cursor: cursor_seq,
+                doc_id: obj.cid.clone(),
+                external_id: obj.cid.clone(),
+                source_type: "cid_object",
+                group_id: "",
+                org_id: "",
+                space: obj.space.clone(),
+                network: obj.network.clone(),
+                ce_uri: "ce://trana/${obj.cid}",
+                kind: object_kind_tag(obj.kind),
+                author: obj.author.clone(),
+                title: obj.title.clone(),
+                body: obj.body.clone(),
+                tags: obj.tags.clone(),
+                links: [],
+                source_node: core.node_id.clone(),
+                source_seq: 0,
+                at_iso: "",
+                created_at_s: obj.created_at_s,
+            })
+        }
+    }
+
+    let batch: Vec<SearchDocument> = []
+    let next_cursor: u64 = since_cursor
+    let has_more = false
+    for doc in all_docs {
+        if doc.cursor > since_cursor {
+            if batch.len() >= eff_limit {
+                has_more = true
+            } else {
+                if doc.cursor > next_cursor {
+                    next_cursor = doc.cursor
+                }
+                batch.push(doc.clone())
+            }
+        }
+    }
+    SearchIndexResp {
+        ok: true,
+        since_cursor: since_cursor,
+        next_cursor: next_cursor,
+        has_more: has_more,
+        total_indexed: all_docs.len(),
+        documents: move batch,
+    }
+}

@@ -19,6 +19,11 @@ pub enum Right {
     KindlyAsk,
     ForemanBuild,
     FederateSync,
+    OrgManage,
+    GroupCreate,
+    FeedRead,
+    FeedPost,
+    SearchRead,
     Admin,
 }
 
@@ -137,7 +142,7 @@ pub struct Room {
     pub created_at_s: u64,
 }
 
-/// Capability-gated message (communications, threads, comments, stream chat).
+/// Capability-gated message (communications, threads, comments, stream chat, voice notes).
 @derive(std.Json)
 pub struct Message {
     pub msg_id: str,
@@ -148,6 +153,10 @@ pub struct Message {
     pub text: str,
     pub reply_to: str,
     pub media_cid: str,
+    @std.Json(default)
+    pub voice_cid: str,
+    @std.Json(default)
+    pub client_msg_id: str,
     pub created_at_s: u64,
 }
 

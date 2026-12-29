@@ -1,8 +1,8 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@2.1.0",
+  "id": "cell:trana@2.2.0",
   "name": "trana",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "license": "MIT OR Apache-2.0",
   "open_source": true,
   "forkable": true,
@@ -12,6 +12,7 @@
   "entry": "trana.main",
   "ce_uri": "ce://trana",
   "rust_cells_bridged": [
+    "foreman.feed",
     "trana.vote",
     "trana.space",
     "trana.feed",
@@ -44,6 +45,11 @@
     "trana:kindly.ask",
     "trana:foreman.build",
     "trana:federate.sync",
+    "trana:org.manage",
+    "trana:group.create",
+    "trana:feed.read",
+    "trana:feed.post",
+    "trana:search.read",
     "trana:admin"
   ],
   "ops": [
@@ -81,6 +87,19 @@
     { "name": "PutCidObject", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/cid" },
     { "name": "RankFeed", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/rank" },
     { "name": "GossipPull", "capability": "trana:federate.sync", "http_method": "GET", "http_path": "/api/gossip/pull" },
-    { "name": "GossipApply", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/gossip/apply" }
+    { "name": "GossipApply", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/gossip/apply" },
+    { "name": "ListOrganizations", "capability": "trana:feed.read", "http_method": "GET", "http_path": "/api/orgs" },
+    { "name": "CreateOrganization", "capability": "trana:org.manage", "http_method": "POST", "http_path": "/api/orgs" },
+    { "name": "ListGroups", "capability": "trana:feed.read", "http_method": "GET", "http_path": "/api/groups" },
+    { "name": "CreateGroup", "capability": "trana:group.create", "http_method": "POST", "http_path": "/api/groups" },
+    { "name": "GetGroup", "capability": "trana:feed.read", "http_method": "GET", "http_path": "/api/groups/:slug" },
+    { "name": "ReadGroupFeed", "capability": "trana:feed.read", "http_method": "GET", "http_path": "/api/groups/:slug/feed" },
+    { "name": "PostGroupItem", "capability": "trana:feed.post", "http_method": "POST", "http_path": "/api/groups/:slug/post" },
+    { "name": "BatchSyncGroupItems", "capability": "trana:feed.post", "http_method": "POST", "http_path": "/api/groups/:slug/batch-sync" },
+    { "name": "SearchScoped", "capability": "trana:search.read", "http_method": "GET", "http_path": "/api/search" },
+    { "name": "ExportSearchIndex", "capability": "trana:search.read", "http_method": "GET", "http_path": "/api/search/index" },
+    { "name": "PublicFeed", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/feed" },
+    { "name": "UploadVoiceNote", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/voice" },
+    { "name": "StreamVoiceNote", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/voice/:cid" }
   ]
 }

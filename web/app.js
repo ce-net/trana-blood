@@ -4,10 +4,12 @@
 
   let state = null;
   let universe = null;
+  let publicMode = false;
   let activeRoom = 'room:global';
   let activeTopic = 'ALL';
   let selectedProposalId = '';
   let powPubkeyHex = '';
+  const deliveryReceipts = new Map();
   let session = JSON.parse(localStorage.getItem('trana.blood.session') || 'null') || {
     account_id: 'guest',
     display_name: 'Guest (Onboarding Grant)',
@@ -22,19 +24,34 @@
     toast._tm = setTimeout(() => { t.hidden = true; }, 3400);
   }
 
-  async function api(path, method = 'GET', body = null, grantOverride = undefined) {
+  function makeClientMsgId() {
+    const rand = (window.crypto && crypto.getRandomValues)
+      ? Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('')
+      : Math.random().toString(16).slice(2, 14);
+    return `cmsg-${Date.now()}-${rand}`;
+  }
+
+  async function api(path, method = 'GET', body = null, grantOverride = undefined, extraOpts = {}) {
     const headers = { 'Content-Type': 'application/json' };
     const gid = grantOverride === undefined ? session.grant_id : grantOverride;
     if (gid) headers['X-Trana-Grant'] = gid;
-    const res = await fetch('.' + path, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const text = await res.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch (_) { json = { ok: false, raw: text }; }
-    return { status: res.status, json };
+    try {
+      const res = await fetch('.' + path, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        ...extraOpts,
+      });
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        return { status: res.status || 302, json: { ok: false, error: 'Redirected' } };
+      }
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch (_) { json = { ok: false, raw: text }; }
+      return { status: res.status, json };
+    } catch (err) {
+      return { status: 0, json: { ok: false, error: err && err.message ? err.message : 'NetworkError' } };
+    }
   }
 
   // ===========================================================================
@@ -162,15 +179,19 @@
     if (name === 'chat') {
       loadRustCells();
       loadPublicStatus();
+      loadScopedGroupFeed();
     }
   }
 
   function updateIdentityBar() {
     $('active-account-label').textContent = session.display_name || session.account_id;
-    $('active-grant-badge').textContent = session.grant_id || 'none';
+    $('active-grant-badge').textContent = publicMode && session.grant_id === 'g-public-onboarding'
+      ? 'public-feed (0 grants)'
+      : (session.grant_id || 'none');
     if (state) {
+      const modeTag = publicMode ? ' · public feed' : '';
       $('stat-summary').textContent =
-        `v${state.version} · ${state.accounts.length} accounts · ${state.learn_cards.length} learn · ${state.media.length} media/cinema · ${state.messages.length} msgs · ${state.networks.length} networks`;
+        `v${state.version}${modeTag} · ${(state.accounts || []).length} accounts · ${(state.learn_cards || []).length} learn · ${(state.media || []).length} media/cinema · ${(state.messages || []).length} msgs · ${(state.networks || []).length} networks`;
     }
   }
 
@@ -381,14 +402,28 @@
                 <div class="mono sm" style="color:var(--amber)">[Auto-hidden pending review: reached 3 distinct Established community flags]</div>
               </div>`;
           }
+          const receipt = deliveryReceipts.get(m.msg_id);
+          const receiptText = receipt && receipt.gossip_seq
+            ? `Delivered ✓ · gossip #${receipt.gossip_seq}${receipt.deduplicated ? ' (idempotent)' : ''}`
+            : 'Delivered ✓';
+          const voiceHtml = m.voice_cid
+            ? `<div class="voice-msg-wrap mt-sm">
+                <div class="mono sm muted">🎙 Voice Note · <code>${esc(m.voice_cid)}</code></div>
+                <audio controls preload="metadata" class="voice-player" src="./api/voice/${encodeURIComponent(m.voice_cid)}"></audio>
+              </div>`
+            : '';
           return `
             <div class="msg">
               <div class="msg-head mono">
                 <strong>${esc(m.author)}</strong>
                 <span>${esc(m.network)} · ${esc(m.msg_id)}</span>
               </div>
-              <div>${esc(m.text)}</div>
+              ${m.text ? `<div>${esc(m.text)}</div>` : ''}
+              ${voiceHtml}
               ${m.media_cid ? `<div class="mono sm muted mt-sm">CID: ${esc(m.media_cid)}</div>` : ''}
+              <div class="msg-foot mono">
+                <span class="receipt-badge">${esc(receiptText)}</span>
+              </div>
             </div>`;
         }).join('')
       : '<div class="muted sm">No messages in this room yet. Say hello!</div>';
@@ -396,8 +431,10 @@
     $('vouch-list').innerHTML = (state.vouches || []).slice().reverse().map((v) => `
       <div class="code-box"><strong>${esc(v.from_account)}</strong> vouched for <strong>${esc(v.to_account)}</strong> (+${v.weight}, ${esc(v.scope)}): ${esc(v.reason)}</div>`).join('');
 
-    $('grant-list').innerHTML = (state.grants || []).slice(-6).reverse().map((g) => `
-      <div class="code-box"><strong>${esc(g.grant_id)}</strong> → ${esc(g.subject)} (${g.rights.length} rights, spaces: ${esc(g.allowed_spaces.join(','))})</div>`).join('');
+    $('grant-list').innerHTML = (state.grants || []).length
+      ? state.grants.slice(-6).reverse().map((g) => `
+          <div class="code-box"><strong>${esc(g.grant_id)}</strong> → ${esc(g.subject)} (${g.rights.length} rights, spaces: ${esc(g.allowed_spaces.join(','))})</div>`).join('')
+      : '<div class="code-box muted">Public feed mode — zero capability grants exposed.</div>';
 
     // Cryptographic Voting
     if (universe && universe.governance) {
@@ -497,10 +534,51 @@
   }
 
   async function refresh() {
-    const { status, json } = await api('/api/universe');
-    if (status !== 200 || !json || !json.state) { toast('Failed loading Trana Blood universe'); return; }
-    universe = json;
-    state = json.state;
+    // Try full /api/universe first (works on private ce://trana and authenticated sessions).
+    // Use redirect: 'manual' so 302 login redirects on public https://app.trana.app/ cleanly fall back
+    // to sanitized GET ./api/public/feed with zero CORS errors and zero leaked grants!
+    const uni = await api('/api/universe', 'GET', null, undefined, { redirect: 'manual' });
+    if (uni.status === 200 && uni.json && uni.json.state) {
+      publicMode = false;
+      universe = uni.json;
+      state = uni.json.state;
+    } else {
+      const pub = await api('/api/public/feed', 'GET', null, '');
+      if (pub.status !== 200 || !pub.json || !pub.json.ok) {
+        toast('Failed loading Trana Blood feed');
+        return;
+      }
+      publicMode = true;
+      const pf = pub.json;
+      state = {
+        node_id: pf.node_id,
+        network_id: pf.network_id,
+        version: pf.version || '2.2.0',
+        grants: [],
+        revoked_grant_ids: [],
+        vouches: pf.vouches || [],
+        accounts: pf.accounts || [],
+        rooms: pf.rooms || [],
+        messages: pf.messages || [],
+        media: pf.media || [],
+        learn_cards: pf.learn_cards || [],
+        learn_progress: [],
+        mentor_turns: [],
+        dreams: pf.dreams || [],
+        networks: pf.networks || [],
+      };
+      universe = {
+        ok: true,
+        public_mode: true,
+        state,
+        public_gate: pf.public_gate || { public_enabled: pf.public_enabled, hidden_content_ids: [], tombstones: [] },
+        governance: { proposals: (pf.governance && pf.governance.proposals) || [], ballots: [], delegations: [] },
+        marketplace: { listings: (pf.marketplace && pf.marketplace.listings) || [], bids: [], escrows: [] },
+      };
+      if (pf.public_enabled === false) {
+        toast('Public feed paused (trana.public:off kill switch active)');
+      }
+    }
     updateIdentityBar();
     renderLearn();
     renderShorts();
@@ -806,21 +884,213 @@
     } else toast('Publish denied: ' + (json.error || status));
   };
 
-  // Chat send & new room
+  // Guaranteed-delivery message post with stable client_msg_id & automatic transient retry
+  async function postMessageGuaranteed({ room_id, space, text = '', reply_to = '', media_cid = '', voice_cid = '' }) {
+    const client_msg_id = makeClientMsgId();
+    const payload = {
+      grant_id: session.grant_id,
+      room_id,
+      space,
+      text,
+      reply_to,
+      media_cid,
+      voice_cid,
+      client_msg_id,
+    };
+    let res = await api('/api/messages', 'POST', payload);
+    if (res.status === 0 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 450));
+      res = await api('/api/messages', 'POST', payload);
+    }
+    if (res.status === 200 && res.json && res.json.msg_id) {
+      deliveryReceipts.set(res.json.msg_id, {
+        persisted: !!res.json.persisted,
+        gossip_seq: res.json.gossip_seq || 0,
+        deduplicated: !!res.json.deduplicated,
+      });
+    }
+    return res;
+  }
+
+  // Binary upload to ./api/voice with automatic retry + UTF-8 safe query filename
+  async function uploadVoiceBlob(blob, durationS, rawFilename) {
+    const cur = (state && state.rooms || []).find((r) => r.room_id === activeRoom) || { space: 'global' };
+    const mime = (blob.type && blob.type.startsWith('audio/')) ? blob.type : 'audio/webm';
+    const fname = rawFilename || (mime.includes('mp4') ? 'voice-note.m4a' : (mime.includes('ogg') ? 'voice-note.ogg' : (mime.includes('wav') ? 'voice-note.wav' : 'voice-note.webm')));
+    const qs = new URLSearchParams({
+      room_id: activeRoom,
+      space: cur.space || 'global',
+      duration_s: String(Math.max(1, Math.round(durationS || 1))),
+      filename: fname,
+      content_type: mime,
+    });
+    const url = './api/voice?' + qs.toString();
+    const headers = {
+      'Content-Type': mime,
+      'X-Trana-Grant': session.grant_id,
+    };
+
+    const attempt = async () => {
+      try {
+        const res = await fetch(url, { method: 'POST', headers, body: blob });
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (_) { json = { ok: false, raw: text }; }
+        return { status: res.status, json };
+      } catch (err) {
+        return { status: 0, json: { ok: false, error: err && err.message ? err.message : 'NetworkError' } };
+      }
+    };
+
+    let res = await attempt();
+    if (res.status === 0 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 500));
+      res = await attempt();
+    }
+    return res;
+  }
+
+  async function sendVoiceNoteBlob(blob, durationS, filename) {
+    const vStatus = $('voice-status');
+    const showV = (txt) => { if (vStatus) { vStatus.hidden = false; vStatus.textContent = txt; } };
+    showV(`Uploading voice note (${(blob.size / 1024).toFixed(1)} KB, ${blob.type || 'audio/webm'})...`);
+    const up = await uploadVoiceBlob(blob, durationS, filename);
+    if (up.status !== 200 || !up.json || !up.json.voice_cid) {
+      showV(`Voice upload failed (HTTP ${up.status}): ${(up.json && up.json.error) || 'error'}`);
+      toast('Voice upload denied: ' + ((up.json && up.json.error) || up.status));
+      return;
+    }
+    const cur = (state && state.rooms || []).find((r) => r.room_id === activeRoom) || { space: 'global' };
+    const caption = ($('message-input').value || '').trim();
+    showV(`Uploaded ${up.json.voice_cid} · Delivering message with idempotent receipt...`);
+    const posted = await postMessageGuaranteed({
+      room_id: activeRoom,
+      space: cur.space || 'global',
+      text: caption,
+      voice_cid: up.json.voice_cid,
+    });
+    if (posted.status === 200 && posted.json && posted.json.ok) {
+      $('message-input').value = '';
+      showV(`Delivered ✓ · ${posted.json.msg_id} · ${up.json.voice_cid} (gossip #${posted.json.gossip_seq || 0})`);
+      toast(`Voice note Delivered ✓ (gossip #${posted.json.gossip_seq || 0})`);
+      await refresh();
+    } else {
+      showV(`Message delivery failed (HTTP ${posted.status}): ${(posted.json && posted.json.error) || 'error'}`);
+      toast('Voice send denied: ' + ((posted.json && posted.json.error) || posted.status));
+    }
+  }
+
+  // 1-Tap Mic Record & Send Voice Note (auto iOS Safari audio/mp4 vs Chrome audio/webm)
+  let activeRecorder = null;
+  let activeMicStream = null;
+  let recTimerId = null;
+  let recStartedAt = 0;
+
+  function pickRecorderMimeType() {
+    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+    const isAppleMobile = /iPhone|iPad|iPod|Safari/i.test(navigator.userAgent) && !/Chrome|CriOS|Firefox/i.test(navigator.userAgent);
+    const prefs = isAppleMobile
+      ? ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+      : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    for (const m of prefs) {
+      try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (_) {}
+    }
+    return '';
+  }
+
+  function stopMicStream() {
+    if (recTimerId) { clearInterval(recTimerId); recTimerId = null; }
+    if (activeMicStream) {
+      activeMicStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+      activeMicStream = null;
+    }
+    const btn = $('btn-voice-rec');
+    const tm = $('voice-rec-timer');
+    if (btn) { btn.classList.remove('recording'); btn.textContent = '🎙 Voice'; }
+    if (tm) tm.hidden = true;
+  }
+
+  if ($('btn-voice-rec')) {
+    $('btn-voice-rec').onclick = async () => {
+      if (session.grant_id === 'g-public-onboarding') {
+        toast('Create your 5-second or Ed25519 PoW account first to send voice notes!');
+        openAcc();
+        return;
+      }
+      if (activeRecorder && activeRecorder.state === 'recording') {
+        activeRecorder.stop();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        toast('Mic recording unavailable in this browser — choose an audio file with 📎 instead!');
+        if ($('voice-file-input')) $('voice-file-input').click();
+        return;
+      }
+      try {
+        activeMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = pickRecorderMimeType();
+        const opts = mimeType ? { mimeType } : undefined;
+        const chunks = [];
+        activeRecorder = new MediaRecorder(activeMicStream, opts);
+        recStartedAt = Date.now();
+        activeRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        activeRecorder.onstop = async () => {
+          const durS = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+          const finalMime = (activeRecorder && activeRecorder.mimeType) || mimeType || 'audio/webm';
+          stopMicStream();
+          activeRecorder = null;
+          if (!chunks.length) { toast('Empty recording discarded'); return; }
+          const blob = new Blob(chunks, { type: finalMime });
+          await sendVoiceNoteBlob(blob, durS, '');
+        };
+        activeRecorder.start(250);
+        const btn = $('btn-voice-rec');
+        const tm = $('voice-rec-timer');
+        btn.classList.add('recording');
+        btn.textContent = '⏹ Send';
+        if (tm) { tm.hidden = false; tm.textContent = '● 0:00'; }
+        recTimerId = setInterval(() => {
+          const secs = Math.floor((Date.now() - recStartedAt) / 1000);
+          if (tm) tm.textContent = `● ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+        }, 250);
+      } catch (err) {
+        stopMicStream();
+        toast('Mic permission denied — tap 📎 to attach an audio file instead.');
+      }
+    };
+  }
+
+  if ($('voice-file-input')) {
+    $('voice-file-input').onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (session.grant_id === 'g-public-onboarding') {
+        toast('Create your account first to upload voice notes!');
+        openAcc();
+        return;
+      }
+      await sendVoiceNoteBlob(file, 0, file.name);
+    };
+  }
+
+  // Chat send & new room (guaranteed idempotent delivery)
   $('message-form').onsubmit = async (e) => {
     e.preventDefault();
     if (session.grant_id === 'g-public-onboarding') { openAcc(); return; }
+    const text = ($('message-input').value || '').trim();
+    if (!text) { toast('Type a message or tap 🎙 Voice'); return; }
     const cur = (state.rooms || []).find((r) => r.room_id === activeRoom) || { space: 'global' };
-    const { status, json } = await api('/api/messages', 'POST', {
-      grant_id: session.grant_id,
+    const { status, json } = await postMessageGuaranteed({
       room_id: activeRoom,
       space: cur.space,
-      text: $('message-input').value,
-      reply_to: '',
-      media_cid: '',
+      text,
     });
-    if (status === 200) { $('message-input').value = ''; await refresh(); }
-    else toast('Send denied: ' + (json.error || status));
+    if (status === 200) {
+      $('message-input').value = '';
+      toast(`Delivered ✓ (${json.msg_id}${json.gossip_seq ? ` · gossip #${json.gossip_seq}` : ''})`);
+      await refresh();
+    } else toast('Send denied: ' + (json.error || status));
   };
 
   $('btn-new-room').onclick = async () => {
@@ -1096,5 +1366,110 @@
     }
   };
 
+  // Scoped Orgs, Groups (Foreman Feed) & Pluggable Search Engine
+  async function loadScopedGroupFeed() {
+    const grantSel = $('scoped-grant-select');
+    const groupSel = $('scoped-group-select');
+    if (!grantSel || !groupSel) return;
+    const gid = grantSel.value;
+    const slug = groupSel.value || 'foreman-feed';
+    const { status, json } = await api(`/api/groups/${encodeURIComponent(slug)}/feed?limit=15`, 'GET', null, gid);
+    const stBox = $('scoped-group-status');
+    const listBox = $('scoped-group-feed');
+    if (status !== 200 || !json || !json.ok) {
+      stBox.textContent = `HTTP ${status} FAIL-CLOSED (${gid || 'anonymous'}) → ${JSON.stringify(json)}`;
+      listBox.innerHTML = '';
+      return;
+    }
+    stBox.textContent =
+      `HTTP 200 · ${json.group.ce_uri} (${json.group.org_id}, space=${json.group.space}, ${json.group.visibility}) · ${json.returned}/${json.total_items} items · grant=${gid}`;
+    listBox.innerHTML = (json.items || []).length
+      ? json.items.map((it) => `
+          <div class="code-box">
+            <strong>${esc(it.author)}</strong>
+            <span class="pill pill-amber mono">${esc(it.kind)}</span>
+            ${it.source_seq ? `<span class="pill mono">#${it.source_seq} · ${esc(it.source_node)}</span>` : ''}
+            <span class="muted sm">${esc(it.at_iso || '')}</span><br>
+            <div>${esc((it.text || '').slice(0, 280))}${(it.text || '').length > 280 ? '…' : ''}</div>
+            ${(it.links || []).length ? `<div class="mono sm muted mt-sm">Links: ${esc(it.links.join(' · '))}</div>` : ''}
+          </div>`).join('')
+      : '<div class="muted sm">No items in this group yet.</div>';
+  }
+
+  if ($('btn-load-group-feed')) {
+    $('btn-load-group-feed').onclick = loadScopedGroupFeed;
+    $('scoped-grant-select').onchange = loadScopedGroupFeed;
+    $('scoped-group-select').onchange = loadScopedGroupFeed;
+  }
+
+  if ($('btn-load-orgs-groups')) {
+    $('btn-load-orgs-groups').onclick = async () => {
+      const gid = $('scoped-grant-select').value;
+      const [oRes, gRes] = await Promise.all([
+        api('/api/orgs', 'GET', null, gid),
+        api('/api/groups', 'GET', null, gid),
+      ]);
+      if (oRes.status !== 200 || gRes.status !== 200) {
+        $('scoped-group-status').textContent = `FAIL-CLOSED (${gid || 'anonymous'}) · orgs=${oRes.status} groups=${gRes.status} → ${JSON.stringify(gRes.json)}`;
+        $('scoped-group-feed').innerHTML = '';
+        return;
+      }
+      $('scoped-group-status').textContent = `Authorized Orgs (${oRes.json.count}) & Groups (${gRes.json.count}) for grant=${gid}`;
+      $('scoped-group-feed').innerHTML = (gRes.json.groups || []).map((g) => `
+        <div class="code-box">
+          <strong>${esc(g.name)}</strong> <span class="pill pill-green mono">${esc(g.ce_uri)}</span><br>
+          <span class="muted sm">org=${esc(g.org_id)} · space=${esc(g.space)} · ${esc(g.visibility)} · ${esc(g.description)}</span>
+        </div>`).join('');
+    };
+  }
+
+  if ($('scoped-search-form')) {
+    $('scoped-search-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const gid = $('scoped-grant-select').value;
+      const q = $('scoped-search-q').value.trim();
+      const grp = $('scoped-search-group').value;
+      const params = new URLSearchParams({ q, limit: '15' });
+      if (grp) params.set('group', grp);
+      const { status, json } = await api('/api/search?' + params.toString(), 'GET', null, gid);
+      const stBox = $('scoped-search-status');
+      const resBox = $('scoped-search-results');
+      if (status !== 200 || !json || !json.ok) {
+        stBox.textContent = `HTTP ${status} FAIL-CLOSED (${gid || 'anonymous'}) → ${JSON.stringify(json)}`;
+        resBox.innerHTML = '';
+        return;
+      }
+      stBox.textContent = `HTTP 200 · "${json.query}" → ${json.returned}/${json.total_hits} hits · scope_filtered=${json.scope_filtered} · spaces=[${(json.authorized_spaces || []).join(', ')}]`;
+      resBox.innerHTML = (json.hits || []).length
+        ? json.hits.map((h) => `
+            <div class="code-box">
+              <strong>${esc(h.title)}</strong>
+              <span class="pill pill-amber mono">score ${h.score}</span>
+              <span class="pill mono">${esc(h.space)}</span>
+              ${h.source_seq ? `<span class="pill pill-green mono">#${h.source_seq}</span>` : ''}<br>
+              <span class="muted sm">${esc(h.author)} · ${esc(h.ce_uri)} · ${esc(h.source_type)}</span><br>
+              <div>${esc(h.snippet)}</div>
+            </div>`).join('')
+        : '<div class="muted sm">0 matching hits inside your authorized scope.</div>';
+    };
+  }
+
+  if ($('btn-search-index-peek')) {
+    $('btn-search-index-peek').onclick = async () => {
+      const gid = $('scoped-grant-select').value;
+      const grp = $('scoped-search-group').value;
+      const params = new URLSearchParams({ since_cursor: '0', limit: '5' });
+      if (grp) params.set('group', grp);
+      const { status, json } = await api('/api/search/index?' + params.toString(), 'GET', null, gid);
+      $('scoped-search-status').textContent = `GET /api/search/index → HTTP ${status} (${gid || 'anonymous'})`;
+      $('scoped-search-results').innerHTML = `<pre class="code-box">${esc(JSON.stringify(json, null, 2).slice(0, 1800))}</pre>`;
+    };
+  }
+
   refresh();
+  if (window.location.pathname.startsWith('/groups/')) {
+    const slug = decodeURIComponent(window.location.pathname.slice('/groups/'.length).split('/')[0] || 'foreman-feed');
+    if ($('scoped-group-select')) $('scoped-group-select').value = slug;
+    setTab('chat');
+  }
 })();

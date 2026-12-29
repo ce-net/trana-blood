@@ -2,6 +2,39 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.2.0] - 2026-12-29
+### Added & Fixed
+- **Public Boot Load Fixed (`GET /api/public/feed`, `src/voice_public.blood`, `web/app.js`):**
+  - Added unauthenticated sanitized `GET /api/public/feed` returning public Learn cards, public Media/Shorts/3D Cinema/Live streams, public Rooms & Messages (excluding `org*`, `private*`, `internal*`, `foreman*`, `secret*`, `admin*`, `agent*`, and `DirectMessage` rooms), public Governance proposals, public Marketplace listings, public Networks, and `public_enabled` kill-switch state — with **ZERO `grants`, ZERO `revoked_grant_ids`, ZERO `starter_grant_id`, ZERO `everyone_grants`, and ZERO private data**.
+  - Updated `web/app.js` `refresh()` to attempt `./api/universe` (`redirect: 'manual'` for zero CORS errors) and seamlessly fall back to `./api/public/feed` when gated (`302`/`401`/`403`/non-JSON HTML), fixing public `https://app.trana.app/` boot load completely.
+- **Sub-5ms Cached `/api/rust-cells` (`src/voice_public.blood`, `src/server.blood`):**
+  - Replaced blocking per-request subprocess execution (`>10s` timeouts) with an in-memory `Shared<Mutex<RustCellsCache>>` warmed immediately at startup and refreshed asynchronously every 30s with bounded 1.2s per-call timeouts — cutting latency from `>10s` timeouts down to **`0.35ms` (`debian`), `1.05ms` (`leif-desk`), and `159ms–239ms` over Cloudflare HTTPS (`https://app.trana.app/api/rust-cells`)**.
+- **Native Pure-Blood Voice Notes (`POST /api/voice`, `GET /api/voice/<cid>`, `HEAD /api/voice/<cid>`):**
+  - Upgraded `serve_http` to binary-safe HTTP/1.1 framing (`read_full_http_request_bin`) supporting raw binary audio (`audio/webm`, `audio/mp4`, `audio/ogg`, `audio/wav`, `audio/mpeg`, `audio/aac`) and base64 JSON envelopes (`VoiceUploadJsonReq`), UTF-8 safe Swedish filenames (`åäöÅÄÖ`), fail-closed `Right.ChatPost`/`Right.MediaPublish` gating (`401`/`403` before any disk write), domain-separated BLAKE3 `cid:voice-<64hex>` content addressing, and atomic `std.sys.Fs.write_atomic` persistence under `data/voice/<safe_id>.{bin,meta.json}`.
+  - Added lock-free `GET`/`HEAD /api/voice/<cid>` with full HTTP `206 Partial Content` Range streaming (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`, iOS Safari `bytes=0-1` probe), `416 Range Not Satisfiable`, and fail-closed `403 PathTraversalDenied` traversal & symlink containment.
+- **Guaranteed Message Delivery Receipts & Async `thread.live PostOnce` Mirror (`src/types.blood`, `src/ops.blood`, `src/server.blood`):**
+  - Added `@std.Json(default)` `voice_cid` and `client_msg_id` to `Message` & `PostMessageReq` with 100% backward-compatible state decoding and atomic snapshot persistence (`write_atomic`).
+  - Added idempotent deduplication by `(room_id, author, client_msg_id)` returning explicit `MessageDeliveryReceipt` (`{ ok, msg_id, voice_cid, client_msg_id, persisted: true, gossip_seq, deduplicated }`) with zero duplicate rows or duplicate gossip events on retries, plus non-blocking background `thread.live PostOnce` and `state.store` replication.
+- **Unified Web/Mobile Voice & Delivery UI (`web/index.html`, `web/app.js`, `web/styles.css`):**
+  - Added 1-tap **🎙 Voice** recorder (`MediaRecorder` with automatic iOS Safari `audio/mp4` vs Chrome `audio/webm` selection, live recording timer, automatic retry on transient failure), **📎** audio file upload fallback, inline `<audio controls preload="metadata">` voice players, verified **`Delivered ✓`** receipt badges on every message/voice note, and prefix-safe `./api/...` URLs.
+- **Unified with Scoped Orgs, Groups & Pluggable Search (`src/org_groups.blood`, `src/org_groups_tests.blood`):**
+  - Preserved all v2.2.0 scoped organization, `ce://trana/groups/foreman-feed`, and `/api/search` routes and UI panels alongside zero-loss `TranaNodeStateV21 -> TranaNodeState` migration.
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood test --engine vm`: **`33/33 passed, 0 failed, 0 skipped, 0 refused`** (includes 4 new `src/voice_public_tests.blood` tests + 5 `src/org_groups_tests.blood` tests + all 24 prior tests).
+- Native binary SHA-256 (`bin/trana-blood-core.v2.2.0`, Linux x86_64, deployed identically on `debian` & `leif-desk`): `eec9963899af307685fd0bf7a60864ef51a008cbf20973814d11219185eb89fa`
+- Live public verification: `https://app.trana.app/api/public/feed` -> `200 OK` (`LEAKS=0`); `https://app.trana.app/api/rust-cells` -> `200 OK` (`159ms–239ms` HTTPS, `0.35ms` `debian` localhost, `1.05ms` `leif-desk` localhost).
+- Live E2E voice + Range 206 + guaranteed delivery verified on `debian` AND second device (`macbook` over `ce://trana` PQC mesh via `ce-scale-deploy verify trana`): anon `401 MissingGrant`, read-only `403 InsufficientRight`, traversal `403 PathTraversalDenied`, raw binary + base64 JSON deterministic CID match, `HEAD` `200`, full `GET` SHA-256 exact match, `Range: bytes=0-1` & `16-47` & `0-15` `206 Partial Content`, `POST /api/messages` receipt (`persisted: true`, `deduplicated: false`) -> retry (`deduplicated: true`, identical `msg_id`, 0 duplicates); synthetic test artifacts cleaned after verification.
+- Verified live rollback drill on `debian`: `v2.2.0` -> `v2.1.0.bak` (`version: 2.1.0`, 17 msgs intact) -> `v2.2.0` (`version: 2.2.0`, 17 msgs intact, `active`).
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.1.0.bak` (`21b38a7b636cf151bfa06dc262aa41c24f1ab8717bc5ddb6c351e6807907e1ba`, preserved on both `debian` and `leif-desk`)
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.1.0.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.1.0] - 2026-12-29
 ### Added & Upgraded
 - **Concurrent 16-Worker Pure Blood HTTP/1.1 Server (`src/server.blood`, `main.blood`, `package.blood`):**

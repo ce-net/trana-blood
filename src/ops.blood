@@ -154,6 +154,8 @@ pub fn seed_universe(node_id: str, network_id: str, now_s: u64) -> TranaState {
         text: "Welcome to Trana on Blood + ce://trana! 100% capability-based, 100% open source, forkable, and federated across every ce-net network.",
         reply_to: "",
         media_cid: "cid:trana-welcome-v1",
+        voice_cid: "",
+        client_msg_id: "",
         created_at_s: now_s,
     })
     st.messages.push(Message {
@@ -165,6 +167,8 @@ pub fn seed_universe(node_id: str, network_id: str, now_s: u64) -> TranaState {
         text: "Create your account in 5 seconds, pick any topic in the Learn Feed, and ask me anything—from how electricity works to launching your first game or business!",
         reply_to: "",
         media_cid: "",
+        voice_cid: "",
+        client_msg_id: "",
         created_at_s: now_s,
     })
 
@@ -578,6 +582,68 @@ pub fn create_room(
     r
 }
 
+/// Result of idempotent guaranteed-delivery message posting.
+pub struct PostMessageOutcome {
+    pub message: Message,
+    pub deduplicated: bool,
+}
+
+/// Idempotent guaranteed-delivery message post with optional `voice_cid` and `client_msg_id`.
+/// Retrying with the same `(room_id, author, client_msg_id)` returns the exact existing message with zero duplicates.
+pub fn post_message_guaranteed(
+    mut st: TranaState,
+    grant_opt: Option<CapGrant>,
+    room_id: str,
+    space: str,
+    text: str,
+    reply_to: str,
+    media_cid: str,
+    voice_cid: str,
+    client_msg_id: str,
+    now_s: u64,
+) -> PostMessageOutcome fails { TranaError } {
+    let sp = if space.is_empty() { "global" } else { space.clone() }
+    authorize(st, grant_opt, Right.ChatPost, sp.clone(), st.network_id.clone(), now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    let clean_text = text.trim()
+    let clean_voice = voice_cid.trim()
+    let clean_cmid = client_msg_id.trim()
+    if room_id.trim().is_empty() || (clean_text.is_empty() && clean_voice.is_empty()) {
+        fail .InvalidInput
+    }
+    if !clean_cmid.is_empty() {
+        for existing in st.messages {
+            if existing.room_id == room_id && existing.author == g.subject && existing.client_msg_id == clean_cmid {
+                return PostMessageOutcome {
+                    message: existing.clone(),
+                    deduplicated: true,
+                }
+            }
+        }
+    }
+    let idx = st.messages.len() + 1
+    let m = Message {
+        msg_id: "msg-$idx-$now_s",
+        room_id: room_id.clone(),
+        space: move sp,
+        network: st.network_id.clone(),
+        author: g.subject.clone(),
+        text: move clean_text,
+        reply_to: reply_to.clone(),
+        media_cid: media_cid.clone(),
+        voice_cid: move clean_voice,
+        client_msg_id: move clean_cmid,
+        created_at_s: now_s,
+    }
+    st.messages.push(m.clone())
+    PostMessageOutcome {
+        message: move m,
+        deduplicated: false,
+    }
+}
+
 pub fn post_message(
     mut st: TranaState,
     grant_opt: Option<CapGrant>,
@@ -588,28 +654,8 @@ pub fn post_message(
     media_cid: str,
     now_s: u64,
 ) -> Message fails { TranaError } {
-    let sp = if space.is_empty() { "global" } else { space.clone() }
-    authorize(st, grant_opt, Right.ChatPost, sp.clone(), st.network_id.clone(), now_s)?
-    let .Some(g) = grant_opt else {
-        fail .MissingGrant
-    }
-    if room_id.is_empty() || text.trim().is_empty() {
-        fail .InvalidInput
-    }
-    let idx = st.messages.len() + 1
-    let m = Message {
-        msg_id: "msg-$idx-$now_s",
-        room_id: room_id.clone(),
-        space: move sp,
-        network: st.network_id.clone(),
-        author: g.subject.clone(),
-        text: text.trim(),
-        reply_to: reply_to.clone(),
-        media_cid: media_cid.clone(),
-        created_at_s: now_s,
-    }
-    st.messages.push(m.clone())
-    m
+    let res = post_message_guaranteed(mut st, grant_opt, room_id, space, text, reply_to, media_cid, "", "", now_s)?
+    res.message
 }
 
 pub fn publish_media(

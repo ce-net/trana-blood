@@ -33,6 +33,75 @@ pub fn grant_has_right(grant: CapGrant, required: Right) -> bool {
     false
 }
 
+pub fn grant_has_any_right(grant: CapGrant, required_rights: Vec<Right>) -> bool {
+    if grant_has_right(grant, Right.Admin) {
+        return true
+    }
+    for req in required_rights {
+        if grant_has_right(grant, req) {
+            return true
+        }
+    }
+    false
+}
+
+/// Strict fail-closed space scope check for scoped organizations, groups, feeds, and search.
+/// Non-Admin grants MUST carry an explicit non-empty `allowed_spaces` matching `target_space` or `"*"`.
+pub fn grant_allows_space(grant: CapGrant, target_space: str) -> bool {
+    if target_space.is_empty() || grant_has_right(grant, Right.Admin) {
+        return true
+    }
+    if grant.allowed_spaces.is_empty() {
+        return false
+    }
+    vec_has_str(grant.allowed_spaces, target_space) || vec_has_str(grant.allowed_spaces, "*")
+}
+
+/// Strict fail-closed network scope check for scoped organizations, groups, feeds, and search.
+pub fn grant_allows_network(grant: CapGrant, target_network: str) -> bool {
+    if target_network.is_empty() || grant_has_right(grant, Right.Admin) {
+        return true
+    }
+    if grant.allowed_networks.is_empty() {
+        return false
+    }
+    vec_has_str(grant.allowed_networks, target_network) || vec_has_str(grant.allowed_networks, "*")
+}
+
+/// Strict fail-closed authorization accepting any of `required_rights` (or `Right.Admin`).
+/// Refuses missing, malformed, revoked, expired, insufficient-right, empty-scope, or wrong-scope grants.
+pub fn authorize_any_right(
+    st: TranaState,
+    grant_opt: Option<CapGrant>,
+    required_rights: Vec<Right>,
+    target_space: str,
+    target_network: str,
+    now_s: u64,
+) -> CapGrant fails { TranaError } {
+    let .Some(grant) = grant_opt else {
+        fail .MissingGrant
+    }
+    if grant.grant_id.is_empty() || grant.subject.is_empty() || grant.issuer.is_empty() {
+        fail .InvalidInput
+    }
+    if grant.revoked || is_grant_revoked(st, grant.grant_id.clone()) {
+        fail .RevokedGrant
+    }
+    if grant.expires_at_s == 0 || now_s >= grant.expires_at_s {
+        fail .ExpiredGrant
+    }
+    if !grant_has_any_right(grant, required_rights) {
+        fail .InsufficientRight
+    }
+    if !grant_allows_space(grant, target_space) {
+        fail .ScopeDenied
+    }
+    if !grant_allows_network(grant, target_network) {
+        fail .ScopeDenied
+    }
+    grant.clone()
+}
+
 pub fn is_grant_revoked(st: TranaState, grant_id: str) -> bool {
     for rid in st.revoked_grant_ids {
         if rid == grant_id {

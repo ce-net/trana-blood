@@ -1,0 +1,285 @@
+namespace trana
+
+test "v22_foreman_feed_is_first_class_scoped_private_group_on_trana" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("debian", "ce-net-main", now)
+
+    // 1. Canonical org:ce-net and group:foreman-feed exist with canonical ce:// URI
+    let org_opt = find_org(ns.org_groups, "org:ce-net")
+    assert(org_opt.is_some())
+    let .Some(org) = org_opt else { return }
+    assert(org.ce_uri == "ce://trana/orgs/ce-net")
+    assert(org.visibility == GroupVisibility.PrivateOrg)
+
+    let grp_opt = find_group(ns.org_groups, "foreman-feed")
+    assert(grp_opt.is_some())
+    let .Some(grp) = grp_opt else { return }
+    assert(grp.group_id == "group:foreman-feed")
+    assert(grp.org_id == "org:ce-net")
+    assert(grp.space == "org-foreman-feed")
+    assert(grp.ce_uri == "ce://trana/groups/foreman-feed")
+    assert(grp.visibility == GroupVisibility.PrivateOrg)
+
+    // 2. Private space `org-foreman-feed` MUST NEVER be open to public.broadcast ("everyone")
+    assert(is_private_space(grp.space))
+    assert(!is_public_open(ns.public_gate, Right.ChatRead, "org-foreman-feed", now + 1))
+    assert(!is_public_open(ns.public_gate, Right.FeedRead, "org-foreman-feed", now + 1))
+}
+
+test "v22_fail_closed_401_and_403_on_foreman_feed_orgs_groups_and_search" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("debian", "ce-net-main", now)
+
+    // Seed a real Foreman Feed win (#91718) via authorized bridge grant first
+    let post_body = "{\"grant_id\":\"g-foreman-feed-bridge\",\"external_id\":\"foreman:macbook:91718\",\"kind\":\"win\",\"author\":\"foreman/win-e642\",\"recipient\":\"\",\"title\":\"Blood-native ce://ci & ce://git live on debian\",\"text\":\"Blood-native ce://ci & ce://git live on debian (Linux x86_64): 8/8 + 5/5 native Blood 0.0.23 tests\",\"reply_to\":\"\",\"media_cid\":\"\",\"links\":[\"ce://ci\",\"ce://git\"],\"tags\":[\"foreman\",\"win\",\"blood-ci\"],\"source_node\":\"macbook\",\"source_seq\":91718,\"at_iso\":\"2026-12-29 01:34:39\"}"
+    let post_ok = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/foreman-feed/post HTTP/1.1\r\nHost: localhost\r\n\r\n$post_body",
+        now + 1,
+    )
+    assert(post_ok.contains("200 OK"))
+    assert(post_ok.contains("\"deduplicated\":false"))
+    assert(post_ok.contains("\"author\":\"foreman/win-e642\""))
+
+    // 1. Anonymous (no X-Trana-Grant) MUST fail closed with 401 MissingGrant and ZERO data leak
+    let r_orgs_anon = dispatch_http_for_test(mut ns, "GET /api/orgs HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 2)
+    assert(r_orgs_anon.contains("401 Unauthorized"))
+    assert(r_orgs_anon.contains("MissingGrant"))
+    assert(!r_orgs_anon.contains("foreman-feed"))
+
+    let r_groups_anon = dispatch_http_for_test(mut ns, "GET /api/groups HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 3)
+    assert(r_groups_anon.contains("401 Unauthorized"))
+    assert(r_groups_anon.contains("MissingGrant"))
+
+    let r_ff_anon = dispatch_http_for_test(mut ns, "GET /api/groups/foreman-feed/feed HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 4)
+    assert(r_ff_anon.contains("401 Unauthorized"))
+    assert(r_ff_anon.contains("MissingGrant"))
+    assert(!r_ff_anon.contains("91718"))
+
+    let r_post_anon = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/foreman-feed/post HTTP/1.1\r\nHost: localhost\r\n\r\n{\"grant_id\":\"\",\"external_id\":\"\",\"kind\":\"win\",\"author\":\"\",\"recipient\":\"\",\"title\":\"x\",\"text\":\"anon hijack\",\"reply_to\":\"\",\"media_cid\":\"\",\"links\":[],\"tags\":[],\"source_node\":\"\",\"source_seq\":0,\"at_iso\":\"\"}",
+        now + 5,
+    )
+    assert(r_post_anon.contains("401 Unauthorized"))
+    assert(r_post_anon.contains("MissingGrant"))
+
+    let r_search_anon = dispatch_http_for_test(mut ns, "GET /api/search?q=91718 HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 6)
+    assert(r_search_anon.contains("401 Unauthorized"))
+    assert(r_search_anon.contains("MissingGrant"))
+    assert(!r_search_anon.contains("Blood-native"))
+
+    let r_idx_anon = dispatch_http_for_test(mut ns, "GET /api/search/index?since_cursor=0 HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 7)
+    assert(r_idx_anon.contains("401 Unauthorized"))
+    assert(r_idx_anon.contains("MissingGrant"))
+
+    // 2. Wrong-scope grant (`g-public-onboarding` & `g-search-public-index`) MUST fail 403 ScopeDenied on foreman-feed
+    let r_ff_pub = dispatch_http_for_test(
+        mut ns,
+        "GET /api/groups/foreman-feed/feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-public-onboarding\r\n\r\n",
+        now + 8,
+    )
+    assert(r_ff_pub.contains("403 Forbidden"))
+    assert(r_ff_pub.contains("ScopeDenied"))
+    assert(!r_ff_pub.contains("91718"))
+
+    let r_search_ff_pub = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search?q=Blood&group=foreman-feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-search-public-index\r\n\r\n",
+        now + 9,
+    )
+    assert(r_search_ff_pub.contains("403 Forbidden"))
+    assert(r_search_ff_pub.contains("ScopeDenied"))
+    assert(!r_search_ff_pub.contains("91718"))
+
+    // 3. Global search with `g-search-public-index` MUST filter out private `org-foreman-feed` (ZERO leak!)
+    let r_search_global_pub = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search?q=91718 HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-search-public-index\r\n\r\n",
+        now + 10,
+    )
+    assert(r_search_global_pub.contains("200 OK"))
+    assert(r_search_global_pub.contains("\"scope_filtered\":true"))
+    assert(r_search_global_pub.contains("\"total_hits\":0"))
+    assert(r_search_global_pub.contains("\"hits\":[]"))
+    assert(!r_search_global_pub.contains("Blood-native"))
+    assert(!r_search_global_pub.contains("foreman:macbook:91718"))
+
+    // 4. Read-only `g-foreman-feed-read` CAN read & search `group:foreman-feed`, CANNOT post (`403 InsufficientRight`)
+    let r_ff_ro = dispatch_http_for_test(
+        mut ns,
+        "GET /api/groups/foreman-feed/feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-foreman-feed-read\r\n\r\n",
+        now + 11,
+    )
+    assert(r_ff_ro.contains("200 OK"))
+    assert(r_ff_ro.contains("foreman:macbook:91718"))
+    assert(r_ff_ro.contains("Blood-native ce://ci"))
+
+    let r_search_ro = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search?q=Blood%20CI&group=foreman-feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-foreman-feed-read\r\n\r\n",
+        now + 12,
+    )
+    assert(r_search_ro.contains("200 OK"))
+    assert(r_search_ro.contains("foreman:macbook:91718"))
+    assert(r_search_ro.contains("ce://trana/groups/foreman-feed"))
+
+    let r_post_ro = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/foreman-feed/post HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-foreman-feed-read\r\n\r\n{\"grant_id\":\"\",\"external_id\":\"\",\"kind\":\"win\",\"author\":\"\",\"recipient\":\"\",\"title\":\"x\",\"text\":\"should fail\",\"reply_to\":\"\",\"media_cid\":\"\",\"links\":[],\"tags\":[],\"source_node\":\"\",\"source_seq\":0,\"at_iso\":\"\"}",
+        now + 13,
+    )
+    assert(r_post_ro.contains("403 Forbidden"))
+    assert(r_post_ro.contains("InsufficientRight"))
+}
+
+test "v22_idempotent_post_once_and_batch_sync_deduplication" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("debian", "ce-net-main", now)
+
+    let batch_body = "{\"grant_id\":\"g-foreman-feed-bridge\",\"items\":[{\"external_id\":\"foreman:macbook:91718\",\"kind\":\"win\",\"author\":\"foreman/win-e642\",\"recipient\":\"\",\"title\":\"Blood CI win\",\"text\":\"Blood-native ce://ci & ce://git live on debian\",\"reply_to\":\"\",\"media_cid\":\"\",\"links\":[\"ce://ci\"],\"tags\":[\"foreman\",\"win\",\"blood-ci\"],\"source_node\":\"macbook\",\"source_seq\":91718,\"at_iso\":\"2026-12-29 01:34:39\"},{\"external_id\":\"foreman:debian:2857974\",\"kind\":\"win\",\"author\":\"foreman/win-ee4f\",\"recipient\":\"\",\"title\":\"CEO oversight\",\"text\":\"ce-bot/ceo oversight confirmed\",\"reply_to\":\"\",\"media_cid\":\"\",\"links\":[\"ce://trana\"],\"tags\":[\"foreman\",\"ceo\"],\"source_node\":\"debian\",\"source_seq\":2857974,\"at_iso\":\"2026-12-29 01:41:15\"}]}"
+
+    // First sync inserts both items
+    let r1 = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/foreman-feed/batch-sync HTTP/1.1\r\nHost: localhost\r\n\r\n$batch_body",
+        now + 1,
+    )
+    assert(r1.contains("200 OK"))
+    assert(r1.contains("\"inserted\":2"))
+    assert(r1.contains("\"deduplicated\":0"))
+    assert(r1.contains("\"total_in_group\":2"))
+
+    // Second identical sync deduplicates 100% with 0 duplicates added
+    let r2 = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/foreman-feed/batch-sync HTTP/1.1\r\nHost: localhost\r\n\r\n$batch_body",
+        now + 2,
+    )
+    assert(r2.contains("200 OK"))
+    assert(r2.contains("\"inserted\":0"))
+    assert(r2.contains("\"deduplicated\":2"))
+    assert(r2.contains("\"total_in_group\":2"))
+    assert(ns.org_groups.items.len() == 2)
+
+    // Incremental search index export paginates cleanly via cursor for authorized grant
+    let idx1 = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search/index?since_cursor=0&limit=1&group=foreman-feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-foreman-feed-read\r\n\r\n",
+        now + 3,
+    )
+    assert(idx1.contains("200 OK"))
+    assert(idx1.contains("\"has_more\":true"))
+    assert(idx1.contains("\"next_cursor\":1"))
+
+    let idx2 = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search/index?since_cursor=1&limit=5&group=foreman-feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-foreman-feed-read\r\n\r\n",
+        now + 4,
+    )
+    assert(idx2.contains("200 OK"))
+    assert(idx2.contains("\"has_more\":false"))
+    assert(idx2.contains("\"next_cursor\":2"))
+    assert(idx2.contains("foreman:debian:2857974"))
+}
+
+test "v22_create_custom_org_and_scoped_group_with_attenuated_agent_grant" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("debian", "ce-net-main", now)
+
+    // 1. Create a brand new organization `org:robotics-lab`
+    let org_req = "{\"grant_id\":\"g-root-cenet\",\"slug\":\"robotics-lab\",\"name\":\"Robotics Lab\",\"description\":\"Autonomous factory hardware team\",\"visibility\":\"PrivateOrg\"}"
+    let org_resp = dispatch_http_for_test(mut ns, "POST /api/orgs HTTP/1.1\r\nHost: localhost\r\n\r\n$org_req", now + 1)
+    assert(org_resp.contains("200 OK"))
+    assert(org_resp.contains("\"org_id\":\"org:robotics-lab\""))
+
+    // 2. Create scoped group `group:servo-feed` (auto-scoped to private space `org-servo-feed`)
+    let grp_req = "{\"grant_id\":\"g-root-cenet\",\"org_id\":\"org:robotics-lab\",\"slug\":\"servo-feed\",\"name\":\"Servo Feed\",\"description\":\"Telemetry & visual clips\",\"space\":\"\",\"kind\":\"MediaFeed\",\"visibility\":\"PrivateOrg\",\"search_indexable\":true}"
+    let grp_resp = dispatch_http_for_test(mut ns, "POST /api/groups HTTP/1.1\r\nHost: localhost\r\n\r\n$grp_req", now + 2)
+    assert(grp_resp.contains("200 OK"))
+    assert(grp_resp.contains("\"group_id\":\"group:servo-feed\""))
+    assert(grp_resp.contains("\"space\":\"org-servo-feed\""))
+    assert(grp_resp.contains("\"ce_uri\":\"ce://trana/groups/servo-feed\""))
+
+    // 3. Delegate narrowed agent grant ONLY for `org-servo-feed`
+    let del_req = "{\"caller_grant_id\":\"g-root-cenet\",\"new_grant_id\":\"g-servo-bot\",\"grantee\":\"ce-bot/servo\",\"rights\":[\"FeedRead\",\"FeedPost\",\"SearchRead\"],\"allowed_spaces\":[\"org-servo-feed\"],\"allowed_networks\":[\"ce-net-main\"],\"ttl_s\":3600}"
+    let del_resp = dispatch_http_for_test(mut ns, "POST /api/grants/delegate HTTP/1.1\r\nHost: localhost\r\n\r\n$del_req", now + 3)
+    assert(del_resp.contains("200 OK"))
+
+    // 4. `g-servo-bot` CAN post & search `group:servo-feed`
+    let p_ok = dispatch_http_for_test(
+        mut ns,
+        "POST /api/groups/servo-feed/post HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-servo-bot\r\n\r\n{\"grant_id\":\"\",\"external_id\":\"servo-1\",\"kind\":\"short\",\"author\":\"spoofed\",\"recipient\":\"\",\"title\":\"Torque test\",\"text\":\"Peak 12 Nm at 48V\",\"reply_to\":\"\",\"media_cid\":\"cid:servo-clip-1\",\"links\":[],\"tags\":[\"servo\",\"torque\"],\"source_node\":\"debian\",\"source_seq\":1,\"at_iso\":\"2026-12-29\"}",
+        now + 4,
+    )
+    assert(p_ok.contains("200 OK"))
+    // Non-admin/non-service caller cannot spoof author — bound strictly to `ce-bot/servo`
+    assert(p_ok.contains("\"author\":\"ce-bot/servo\""))
+
+    let s_ok = dispatch_http_for_test(
+        mut ns,
+        "GET /api/search?q=Torque+test&group=servo-feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-servo-bot\r\n\r\n",
+        now + 5,
+    )
+    assert(s_ok.contains("200 OK"))
+    assert(s_ok.contains("Peak 12 Nm"))
+
+    // 5. `g-servo-bot` CANNOT read `group:foreman-feed` (403 ScopeDenied!)
+    let ff_denied = dispatch_http_for_test(
+        mut ns,
+        "GET /api/groups/foreman-feed/feed HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-servo-bot\r\n\r\n",
+        now + 6,
+    )
+    assert(ff_denied.contains("403 Forbidden"))
+    assert(ff_denied.contains("ScopeDenied"))
+}
+
+test "v22_zero_loss_migration_from_v21_state_preserves_sibling_rooms_and_grants" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("debian", "ce-net-main", now)
+
+    // Simulate sibling agent state (`room:ce-net-5` + `g-cf-bots-trana` + message)
+    let _ = create_room(mut ns.core, .Some(make_root_grant("ce-net-main", now)), "Content Factory", "ce-net", RoomKind.ProjectThread, "12-station factory", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    ns.core.grants.push(CapGrant {
+        grant_id: "g-cf-bots-trana",
+        issuer: "acct:leif",
+        subject: "ce-bot/content-director",
+        rights: [Right.Health, Right.ChatRead, Right.ChatPost],
+        allowed_spaces: ["ce-net"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 86400,
+        revoked: false,
+    })
+
+    // Serialize ONLY the v2.1.0 fields (no `org_groups` key)
+    let core_j = std.json.encode(ns.core)
+    let pg_j = std.json.encode(ns.public_gate)
+    let gov_j = std.json.encode(ns.governance)
+    let mkt_j = std.json.encode(ns.marketplace)
+    let cid_j = std.json.encode(ns.cid_store)
+    let gos_j = std.json.encode(ns.gossip)
+    let v21_json = "{\"core\":$core_j,\"public_gate\":$pg_j,\"governance\":$gov_j,\"marketplace\":$mkt_j,\"cid_store\":$cid_j,\"gossip\":$gos_j}"
+
+    // Migrate via `decode_node_state_with_migration`
+    let migrated = decode_node_state_with_migration(v21_json, "debian", "ce-net-main", now + 10)
+    assert(migrated.core.version == "2.2.0")
+    assert(find_grant_by_id(migrated.core, "g-cf-bots-trana").is_some())
+    assert(find_grant_by_id(migrated.core, "g-foreman-feed-read").is_some())
+    assert(find_group(migrated.org_groups, "foreman-feed").is_some())
+
+    let found_cf_room = false
+    for r in migrated.core.rooms {
+        if r.name == "Content Factory" {
+            found_cf_room = true
+        }
+    }
+    assert(found_cf_room)
+
+    // URL query decoding works for %20 and +
+    assert(url_decode_query("Blood%20CI+win%2391718") == "Blood CI win#91718")
+}

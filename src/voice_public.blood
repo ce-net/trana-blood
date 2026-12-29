@@ -1,0 +1,1141 @@
+namespace trana
+
+/// Maximum binary size accepted for a single voice note upload (10 MiB).
+pub const VOICE_MAX_BYTES: u64 = 10485760
+
+/// Sanitized public account summary — explicitly omits `starter_grant_id` and key material.
+@derive(std.Json)
+pub struct PublicAccountSummary {
+    pub account_id: str,
+    pub handle: str,
+    pub display_name: str,
+    pub role: AccountRole,
+    pub home_network: str,
+    pub bio: str,
+    pub interests: Vec<str>,
+    pub trust_score: u64,
+    pub created_at_s: u64,
+}
+
+/// Sanitized public governance view — public-space proposals only.
+@derive(std.Json)
+pub struct PublicGovernanceView {
+    pub proposals: Vec<Proposal>,
+}
+
+/// Sanitized public marketplace view — public-space listings only.
+@derive(std.Json)
+pub struct PublicMarketplaceView {
+    pub listings: Vec<MarketListing>,
+}
+
+/// Sanitized public gate status — omits `everyone_grants`, `identities`, `moderators`, and `pow_challenges`.
+@derive(std.Json)
+pub struct PublicGateSummary {
+    pub public_enabled: bool,
+    pub kill_switch_reason: str,
+    pub default_pow_difficulty_bits: u64,
+    pub hidden_content_ids: Vec<str>,
+    pub tombstones: Vec<PublicTombstone>,
+}
+
+/// Sanitized public boot feed for `GET /api/public/feed` (`https://app.trana.app/`).
+/// Guarantees ZERO `grants`, ZERO `revoked_grant_ids`, ZERO `starter_grant_id`, and ZERO private/`org-*` spaces.
+@derive(std.Json)
+pub struct PublicFeedResp {
+    pub ok: bool,
+    pub public_mode: bool,
+    pub public_enabled: bool,
+    pub version: str,
+    pub engine: str,
+    pub node_id: str,
+    pub network_id: str,
+    pub accounts: Vec<PublicAccountSummary>,
+    pub learn_cards: Vec<LearnCard>,
+    pub media: Vec<MediaItem>,
+    pub rooms: Vec<Room>,
+    pub messages: Vec<Message>,
+    pub vouches: Vec<TrustVouch>,
+    pub dreams: Vec<DreamProject>,
+    pub networks: Vec<PeerNetwork>,
+    pub governance: PublicGovernanceView,
+    pub marketplace: PublicMarketplaceView,
+    pub public_gate: PublicGateSummary,
+}
+
+/// Optional JSON envelope for base64 voice uploads to `POST /api/voice`.
+@derive(std.Json)
+pub struct VoiceUploadJsonReq {
+    @std.Json(default)
+    pub grant_id: str,
+    @std.Json(default)
+    pub room_id: str,
+    @std.Json(default)
+    pub space: str,
+    @std.Json(default)
+    pub content_type: str,
+    @std.Json(default)
+    pub filename: str,
+    @std.Json(default)
+    pub duration_s: u64,
+    pub audio_base64: str,
+}
+
+/// Metadata persisted atomically alongside `data/voice/<safe_id>.bin`.
+@derive(std.Json)
+pub struct VoiceMeta {
+    pub voice_cid: str,
+    pub safe_id: str,
+    pub content_type: str,
+    pub byte_len: u64,
+    pub duration_s: u64,
+    pub filename: str,
+    pub room_id: str,
+    pub space: str,
+    pub author: str,
+    pub delivered_at_s: u64,
+}
+
+/// Verified upload receipt returned by `POST /api/voice`.
+@derive(std.Json)
+pub struct VoiceUploadResp {
+    pub ok: bool,
+    pub voice_cid: str,
+    pub url: str,
+    pub content_type: str,
+    pub byte_len: u64,
+    pub duration_s: u64,
+    pub filename: str,
+    pub delivered_at_s: u64,
+}
+
+/// Explicit guaranteed-delivery receipt returned by `POST /api/messages`.
+/// Retains all `Message` fields for full backward compatibility plus delivery/idempotency proofs.
+@derive(std.Json)
+pub struct MessageDeliveryReceipt {
+    pub ok: bool,
+    pub msg_id: str,
+    pub room_id: str,
+    pub space: str,
+    pub network: str,
+    pub author: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+    pub voice_cid: str,
+    pub client_msg_id: str,
+    pub created_at_s: u64,
+    pub persisted: bool,
+    pub gossip_seq: u64,
+    pub deduplicated: bool,
+}
+
+/// Background job queued on non-deduplicated message posts to mirror into `thread.live PostOnce`.
+pub struct ThreadMirrorJob {
+    pub thread_id: str,
+    pub idempotency_id: str,
+    pub author: str,
+    pub text: str,
+    pub reply_to: str,
+}
+
+@derive(std.Json)
+priv struct ThreadLivePostReq {
+    pub thread: str,
+    pub by: str,
+    pub text: str,
+    pub reply_to: str,
+}
+
+@derive(std.Json)
+priv struct ThreadLivePostOnceReq {
+    pub post: ThreadLivePostReq,
+    pub id: str,
+}
+
+/// Binary-safe parsed HTTP/1.1 request separating UTF-8 headers from exact raw body bytes.
+pub struct ParsedHttpRequest {
+    pub header_text: str,
+    pub body_bytes: Vec<u8>,
+}
+
+/// In-memory cache backing sub-5ms `GET /api/rust-cells` responses.
+pub struct RustCellsCache {
+    pub cached_json: str,
+    pub cached_at_s: u64,
+}
+
+/// Extended `/api/rust-cells` response including cache freshness metadata.
+@derive(std.Json)
+pub struct CachedRustCellsResp {
+    pub ok: bool,
+    pub cached: bool,
+    pub cached_at_s: u64,
+    pub cells: Vec<RustCellStatus>,
+    pub live_feed_json: str,
+    pub live_votes_json: str,
+}
+
+// =============================================================================
+// Internal ASCII / Hex / HTTP Framing Helpers (Self-Contained)
+// =============================================================================
+
+priv fn vp_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+priv fn vp_hex_nibble(n: u8) -> str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+priv fn vp_bytes32_to_hex(digest: [u8; 32]) -> str {
+    let out = ""
+    for i in 0..32 {
+        let b: u8 = digest[i]
+        let hi: u8 = b / 16
+        let lo: u8 = b % 16
+        out.push(vp_hex_nibble(hi))
+        out.push(vp_hex_nibble(lo))
+    }
+    out
+}
+
+priv fn vp_http_bytes_response(
+    status: str,
+    content_type: str,
+    body: [u8],
+    cache_control: str,
+    extra_headers: str,
+    head_only: bool,
+) -> std.bytes.Bytes {
+    let len = body.len()
+    let cap = if head_only { 512 } else { 512 + len }
+    let b = std.bytes.Bytes.with_capacity(cap)
+    b.push_str("HTTP/1.1 ")
+    b.push_str(status)
+    b.push_str("\r\nContent-Type: ")
+    b.push_str(content_type)
+    b.push_str("\r\nContent-Length: ")
+    b.push_u64(len)
+    b.push_str("\r\nCache-Control: ")
+    b.push_str(cache_control)
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    if !extra_headers.is_empty() {
+        b.push_str(extra_headers)
+    }
+    b.push_str("Connection: close\r\n\r\n")
+    if !head_only && len > 0 {
+        b.push_bytes(body)
+    }
+    b
+}
+
+priv fn vp_json_err(code: str, err: str, detail: str) -> std.bytes.Bytes {
+    let payload = std.json.encode(ErrorResp { ok: false, error: err.clone(), detail: detail.clone() })
+    let body_bytes = std.bytes.of_str(payload)
+    vp_http_bytes_response(code, "application/json; charset=utf-8", body_bytes.view_of(), "no-store", "", false)
+}
+
+pub fn vp_json_ok(payload: str) -> std.bytes.Bytes {
+    let body_bytes = std.bytes.of_str(payload)
+    vp_http_bytes_response("200 OK", "application/json; charset=utf-8", body_bytes.view_of(), "no-store", "", false)
+}
+
+priv fn vp_header_val(header_text: str, lower_key: str) -> str {
+    let target = vp_ascii_lower(lower_key.replace(":", "")).trim()
+    for line in header_text.lines() {
+        let colon = line.find(":") catch {
+            NotFound { .. } => continue,
+        }
+        let name = vp_ascii_lower(line[0..colon].clone()).trim()
+        if name == target {
+            if colon + 1 < line.len() {
+                return line[(colon + 1)..line.len()].trim()
+            }
+            return ""
+        }
+    }
+    ""
+}
+
+priv fn vp_request_line_parts(header_text: str) -> Vec<str> {
+    let lines = header_text.lines()
+    if lines.is_empty() {
+        return []
+    }
+    lines[0].split(" ")
+}
+
+// =============================================================================
+// 1. Sanitized Public Feed (`GET /api/public/feed`) — ZERO Leaked Grants
+// =============================================================================
+
+/// Fail-closed private-space classifier.
+/// Any empty, `org*`, `private`, `internal`, `secret`, `foreman`, `admin`, `agent`, or `dm:`
+/// scope is excluded from public unauthenticated feeds.
+pub fn is_public_feed_private_space(space: str) -> bool {
+    let s = vp_ascii_lower(space.trim())
+    if s.is_empty() {
+        return true
+    }
+    if s.starts_with("org") || s.starts_with("private") || s.starts_with("internal") || s.starts_with("dm:") {
+        return true
+    }
+    if s.contains("private") || s.contains("internal") || s.contains("secret") || s.contains("foreman") || s.contains("admin") || s.contains("agent") || s.contains("org-") || s.contains("org:") {
+        return true
+    }
+    false
+}
+
+/// Build the strictly sanitized public feed for unauthenticated `https://app.trana.app/` boot loads.
+/// Contains ZERO grants, ZERO revoked grant IDs, ZERO starter grant IDs, ZERO private/`org-*` items.
+pub fn build_public_feed(ns: TranaNodeState) -> PublicFeedResp {
+    let pub_enabled = ns.public_gate.public_enabled
+    let pgate_view = PublicGateSummary {
+        public_enabled: pub_enabled,
+        kill_switch_reason: ns.public_gate.kill_switch_reason.clone(),
+        default_pow_difficulty_bits: ns.public_gate.default_pow_difficulty_bits,
+        hidden_content_ids: ns.public_gate.hidden_content_ids.clone(),
+        tombstones: ns.public_gate.tombstones.clone(),
+    }
+
+    // Fail-closed: when trana.public:off kill switch is engaged, return empty public collections.
+    if !pub_enabled {
+        return PublicFeedResp {
+            ok: true,
+            public_mode: true,
+            public_enabled: false,
+            version: ns.core.version.clone(),
+            engine: "blood-0.0.23",
+            node_id: ns.core.node_id.clone(),
+            network_id: ns.core.network_id.clone(),
+            accounts: [],
+            learn_cards: [],
+            media: [],
+            rooms: [],
+            messages: [],
+            vouches: [],
+            dreams: [],
+            networks: [],
+            governance: PublicGovernanceView { proposals: [] },
+            marketplace: PublicMarketplaceView { listings: [] },
+            public_gate: move pgate_view,
+        }
+    }
+
+    let accounts: Vec<PublicAccountSummary> = []
+    for a in ns.core.accounts {
+        accounts.push(PublicAccountSummary {
+            account_id: a.account_id.clone(),
+            handle: a.handle.clone(),
+            display_name: a.display_name.clone(),
+            role: a.role,
+            home_network: a.home_network.clone(),
+            bio: a.bio.clone(),
+            interests: a.interests.clone(),
+            trust_score: a.trust_score,
+            created_at_s: a.created_at_s,
+        })
+    }
+
+    let learn_cards: Vec<LearnCard> = []
+    for c in ns.core.learn_cards {
+        if !is_public_feed_private_space(c.network) {
+            learn_cards.push(c.clone())
+        }
+    }
+
+    let media: Vec<MediaItem> = []
+    for m in ns.core.media {
+        if !is_public_feed_private_space(m.space) && !is_public_feed_private_space(m.network) {
+            media.push(m.clone())
+        }
+    }
+
+    let rooms: Vec<Room> = []
+    let public_room_ids: Vec<str> = []
+    for r in ns.core.rooms {
+        if r.kind != RoomKind.DirectMessage && !is_public_feed_private_space(r.space) && !is_public_feed_private_space(r.network) {
+            public_room_ids.push(r.room_id.clone())
+            rooms.push(r.clone())
+        }
+    }
+
+    let messages: Vec<Message> = []
+    for msg in ns.core.messages {
+        if !is_public_feed_private_space(msg.space) && !is_public_feed_private_space(msg.network) && vec_has_str(public_room_ids, msg.room_id) {
+            messages.push(msg.clone())
+        }
+    }
+
+    let vouches: Vec<TrustVouch> = []
+    for v in ns.core.vouches {
+        if !is_public_feed_private_space(v.scope) {
+            vouches.push(v.clone())
+        }
+    }
+
+    let dreams: Vec<DreamProject> = []
+    for d in ns.core.dreams {
+        if !is_public_feed_private_space(d.network) {
+            dreams.push(d.clone())
+        }
+    }
+
+    let networks: Vec<PeerNetwork> = []
+    for n in ns.core.networks {
+        if !is_public_feed_private_space(n.network_id) {
+            networks.push(n.clone())
+        }
+    }
+
+    let proposals: Vec<Proposal> = []
+    for p in ns.governance.proposals {
+        if !is_public_feed_private_space(p.space) && !is_public_feed_private_space(p.network) {
+            proposals.push(p.clone())
+        }
+    }
+
+    let listings: Vec<MarketListing> = []
+    for l in ns.marketplace.listings {
+        if !is_public_feed_private_space(l.space) && !is_public_feed_private_space(l.network) {
+            listings.push(l.clone())
+        }
+    }
+
+    PublicFeedResp {
+        ok: true,
+        public_mode: true,
+        public_enabled: true,
+        version: ns.core.version.clone(),
+        engine: "blood-0.0.23",
+        node_id: ns.core.node_id.clone(),
+        network_id: ns.core.network_id.clone(),
+        accounts: move accounts,
+        learn_cards: move learn_cards,
+        media: move media,
+        rooms: move rooms,
+        messages: move messages,
+        vouches: move vouches,
+        dreams: move dreams,
+        networks: move networks,
+        governance: PublicGovernanceView { proposals: move proposals },
+        marketplace: PublicMarketplaceView { listings: move listings },
+        public_gate: move pgate_view,
+    }
+}
+
+// =============================================================================
+// 2. Native Voice Notes: BLAKE3 CID + Atomic Storage + Range 206 + Path Guard
+// =============================================================================
+
+/// Normalize and allowlist audio MIME types (stripping codec parameters like `;codecs=opus`).
+pub fn normalize_audio_mime(raw_ct: str) -> Option<str> {
+    let low = vp_ascii_lower(raw_ct.trim())
+    let semi = low.find(";") catch { NotFound { .. } => low.len() }
+    let base = low[0..semi].trim()
+    if base == "audio/webm" {
+        return .Some("audio/webm")
+    }
+    if base == "audio/mp4" || base == "audio/m4a" || base == "audio/x-m4a" {
+        return .Some("audio/mp4")
+    }
+    if base == "audio/ogg" || base == "audio/opus" {
+        return .Some("audio/ogg")
+    }
+    if base == "audio/wav" || base == "audio/x-wav" || base == "audio/wave" {
+        return .Some("audio/wav")
+    }
+    if base == "audio/mpeg" || base == "audio/mp3" {
+        return .Some("audio/mpeg")
+    }
+    if base == "audio/aac" {
+        return .Some("audio/aac")
+    }
+    .None
+}
+
+/// Domain-separated BLAKE3-256 content ID for voice notes: `cid:voice-<64-hex>`.
+pub fn compute_voice_cid(content_type: str, raw_bytes: [u8]) -> str {
+    let h = std.hash.Blake3.derive_key("trana.voice.v1")
+    let ct_bytes = std.bytes.of_str(content_type)
+    h.update(ct_bytes)
+    let len_hdr = ":${raw_bytes.len()}:"
+    let hdr_bytes = std.bytes.of_str(len_hdr)
+    h.update(hdr_bytes)
+    h.update(raw_bytes)
+    let digest = h.finish()
+    let hex = vp_bytes32_to_hex(digest)
+    "cid:voice-$hex"
+}
+
+priv fn is_lower_hex_64(s: str) -> bool {
+    if s.len() != 64 {
+        return false
+    }
+    for i in 0..64 {
+        let b = s.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Strictly validates a voice CID path parameter and extracts the traversal-proof on-disk `safe_id`.
+/// Any `..`, `/`, `\`, `%`, NUL, or control character fails closed with `"PathTraversalDenied"`.
+pub fn parse_safe_voice_id(raw_cid: str) -> Result<str, str> {
+    if raw_cid.is_empty() {
+        return .Err("InvalidVoiceCid")
+    }
+    if raw_cid.contains("..") || raw_cid.contains("/") || raw_cid.contains("\\") || raw_cid.contains("%") {
+        return .Err("PathTraversalDenied")
+    }
+    for i in 0..raw_cid.len() {
+        let b = raw_cid.byte(i)
+        if b < 32 || b == 127 {
+            return .Err("PathTraversalDenied")
+        }
+    }
+    let stripped = if raw_cid.starts_with("cid:") {
+        raw_cid[4..raw_cid.len()].clone()
+    } else {
+        raw_cid.clone()
+    }
+    if !stripped.starts_with("voice-") || stripped.len() != 70 {
+        return .Err("InvalidVoiceCid")
+    }
+    let hex_part = stripped[6..70].clone()
+    if !is_lower_hex_64(hex_part) {
+        return .Err("InvalidVoiceCid")
+    }
+    .Ok(move stripped)
+}
+
+/// Pure guard refusing traversal attempts on `/api/voice/...` before any filesystem touch.
+pub fn check_voice_path_guard(raw_req: str) -> Option<std.bytes.Bytes> {
+    let parts = vp_request_line_parts(raw_req)
+    if parts.len() < 2 {
+        return .None
+    }
+    let path_parts = parts[1].split("?")
+    let path = path_parts[0].clone()
+    if path.starts_with("/api/voice/") {
+        let raw_cid = path[11..path.len()].clone()
+        match parse_safe_voice_id(raw_cid) {
+            .Ok(_) => return .None,
+            .Err(code) => {
+                if code == "PathTraversalDenied" {
+                    return .Some(vp_json_err("403 Forbidden", "PathTraversalDenied", "voice path traversal refused fail-closed"))
+                }
+                return .Some(vp_json_err("400 Bad Request", "InvalidVoiceCid", "malformed voice cid"))
+            },
+        }
+    }
+    .None
+}
+
+/// Preserve valid UTF-8 display filenames (including Swedish `åäöÅÄÖ`) while stripping separators/controls.
+pub fn sanitize_utf8_filename(name: str) -> str {
+    let trimmed = name.trim()
+    if trimmed.is_empty() {
+        return "voice-note.webm"
+    }
+    let cleaned = trimmed.replace("/", "_").replace("\\", "_").replace("\r", "").replace("\n", "")
+    if cleaned.len() <= 128 {
+        return cleaned
+    }
+    let cut = cleaned.floor_char_boundary(128)
+    cleaned[0..cut].clone()
+}
+
+/// Decode standard or unpadded base64 audio payloads (with optional `data:audio/...;base64,` prefix).
+pub fn decode_voice_base64(input: str) -> Vec<u8> fails { std.Malformed } {
+    let trimmed = input.trim()
+    let payload = if trimmed.starts_with("data:") {
+        let comma = trimmed.find(",") catch { NotFound { .. } => 0 }
+        if comma > 0 && comma + 1 < trimmed.len() {
+            trimmed[(comma + 1)..trimmed.len()].clone()
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    }
+    let clean = std.bytes.Bytes.with_capacity(payload.len())
+    for i in 0..payload.len() {
+        let b = payload.byte(i)
+        if b != 32 && b != 10 && b != 13 && b != 9 {
+            clean.push_byte(b)
+        }
+    }
+    if clean.is_empty() {
+        return []
+    }
+    let res_std = try std.enc.base64_decode_vec(clean.view_of(), std.enc.Base64.Standard)
+    match res_std {
+        .Ok(v) => return v,
+        .Err(_) => {},
+    }
+    std.enc.base64_decode_vec(clean.view_of(), std.enc.Base64.StandardNoPad)?
+}
+
+/// Fail-closed authorization gate for voice uploads: requires `Right.ChatPost` or `Right.MediaPublish` (or `Admin`).
+pub fn authorize_voice_upload(
+    core: TranaState,
+    grant_opt: Option<CapGrant>,
+    space: str,
+    now_s: u64,
+) -> CapGrant fails { TranaError } {
+    let sp = if space.trim().is_empty() { "global" } else { space.trim() }
+    authorize_any_right(core, grant_opt, [Right.ChatPost, Right.MediaPublish], sp, core.network_id.clone(), now_s)?
+}
+
+/// Atomically persist raw voice bytes + JSON metadata under `<data_dir>/voice/<safe_id>.{bin,meta.json}`.
+pub fn store_voice_note_fs(
+    data_dir: str,
+    content_type: str,
+    raw_bytes: [u8],
+    duration_s: u64,
+    filename: str,
+    room_id: str,
+    space: str,
+    author: str,
+    now_s: u64,
+) -> VoiceUploadResp needs { std.sys.Fs } fails { std.sys.IoError } {
+    let voice_dir = std.path.join(data_dir, "voice")
+    std.sys.Fs.make_dir_all(voice_dir.clone())?
+
+    let voice_cid = compute_voice_cid(content_type.clone(), raw_bytes)
+    let safe_id = voice_cid[4..voice_cid.len()].clone()
+    let bin_path = std.path.join(voice_dir.clone(), "$safe_id.bin")
+    let meta_path = std.path.join(voice_dir, "$safe_id.meta.json")
+    let clean_name = sanitize_utf8_filename(filename)
+
+    std.sys.Fs.write_atomic(bin_path, raw_bytes)?
+
+    let meta = VoiceMeta {
+        voice_cid: voice_cid.clone(),
+        safe_id: safe_id.clone(),
+        content_type: content_type.clone(),
+        byte_len: raw_bytes.len(),
+        duration_s: duration_s,
+        filename: clean_name.clone(),
+        room_id: if room_id.trim().is_empty() { "room:global" } else { room_id.trim() },
+        space: if space.trim().is_empty() { "global" } else { space.trim() },
+        author: author.clone(),
+        delivered_at_s: now_s,
+    }
+    let meta_json = std.json.encode(meta)
+    let meta_bytes = std.bytes.of_str(meta_json)
+    std.sys.Fs.write_atomic(meta_path, meta_bytes.view_of())?
+
+    VoiceUploadResp {
+        ok: true,
+        voice_cid: voice_cid.clone(),
+        url: "./api/voice/$voice_cid",
+        content_type: content_type.clone(),
+        byte_len: raw_bytes.len(),
+        duration_s: duration_s,
+        filename: move clean_name,
+        delivered_at_s: now_s,
+    }
+}
+
+/// Parsed inclusive HTTP byte range `[start, end_inclusive]` for `206 Partial Content` streaming.
+@derive(Copy, Eq)
+pub struct ByteRange {
+    pub start: u64,
+    pub end_inclusive: u64,
+}
+
+/// Pure HTTP `Range: bytes=...` parser supporting `bytes=start-end`, `bytes=start-`, and `bytes=-suffix`.
+/// Returns `.Some(ByteRange)` when satisfiable, or `.None` when unsatisfiable (`416`).
+pub fn parse_byte_range(range_hdr: str, total: u64, max_chunk: u64) -> Option<ByteRange> {
+    if total == 0 || !range_hdr.starts_with("bytes=") {
+        return .None
+    }
+    let spec_raw = range_hdr.replace("bytes=", "").trim()
+    let cpos = spec_raw.find(",") catch { NotFound { .. } => spec_raw.len() }
+    let spec = spec_raw[0..cpos].trim()
+    let dash = spec.find("-") catch { NotFound { .. } => return .None }
+    let start_s = spec[0..dash].trim()
+    let end_s = if dash + 1 < spec.len() { spec[(dash + 1)..spec.len()].trim() } else { "" }
+
+    if start_s.is_empty() {
+        let suffix = std.num.parse_u64(end_s) catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+        if suffix == 0 {
+            return .None
+        }
+        let s = if suffix >= total { 0 } else { total - suffix }
+        return .Some(ByteRange { start: s, end_inclusive: total - 1 })
+    }
+
+    let start = std.num.parse_u64(start_s) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    if start >= total {
+        return .None
+    }
+    let req_end: u64 = if end_s.is_empty() {
+        let capped = start + max_chunk - 1
+        if capped >= total { total - 1 } else { capped }
+    } else {
+        let parsed = std.num.parse_u64(end_s) catch {
+            std.Malformed { .. } => total - 1,
+            std.Overflow { .. } => total - 1,
+        }
+        if parsed >= total { total - 1 } else { parsed }
+    }
+    if req_end < start {
+        return .None
+    }
+    .Some(ByteRange { start: start, end_inclusive: req_end })
+}
+
+/// Pure in-memory voice HTTP response builder (HEAD + GET + Range 206 + 416) used for deterministic VM testing.
+pub fn build_voice_range_http_response(
+    mime: str,
+    raw_bytes: [u8],
+    range_hdr: str,
+    head_only: bool,
+) -> std.bytes.Bytes {
+    let total = raw_bytes.len()
+    if head_only {
+        return vp_http_bytes_response(
+            "200 OK",
+            mime,
+            raw_bytes,
+            "public, max-age=86400, immutable",
+            "Accept-Ranges: bytes\r\n",
+            true,
+        )
+    }
+    if range_hdr.starts_with("bytes=") {
+        let .Some(br) = parse_byte_range(range_hdr, total, 2097152) else {
+            let empty_v: Vec<u8> = []
+            return vp_http_bytes_response("416 Range Not Satisfiable", "text/plain; charset=utf-8", empty_v.view_of(), "no-store", "Content-Range: bytes */$total\r\n", false)
+        }
+        let chunk_len = (br.end_inclusive - br.start) + 1
+        let chunk = std.bytes.Bytes.with_capacity(chunk_len)
+        for i in br.start..(br.end_inclusive + 1) {
+            chunk.push_byte(raw_bytes[i])
+        }
+        let extra = "Accept-Ranges: bytes\r\nContent-Range: bytes ${br.start}-${br.end_inclusive}/$total\r\n"
+        return vp_http_bytes_response("206 Partial Content", mime, chunk.view_of(), "public, max-age=86400, immutable", extra, false)
+    }
+    vp_http_bytes_response("200 OK", mime, raw_bytes, "public, max-age=86400, immutable", "Accept-Ranges: bytes\r\n", false)
+}
+
+/// Lock-free binary streaming handler for `GET /api/voice/<cid>` & `HEAD /api/voice/<cid>`.
+/// Supports `206 Partial Content` HTTP Range streaming (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`)
+/// for instant iOS Safari / Chrome / desktop playback, plus fail-closed traversal & symlink containment.
+pub fn serve_voice_file(
+    data_dir: str,
+    raw_cid: str,
+    range_hdr: str,
+    head_only: bool,
+) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let safe_id = match parse_safe_voice_id(raw_cid) {
+        .Ok(id) => id,
+        .Err(code) => {
+            if code == "PathTraversalDenied" {
+                return vp_json_err("403 Forbidden", "PathTraversalDenied", "voice path traversal refused fail-closed")
+            }
+            return vp_json_err("400 Bad Request", "InvalidVoiceCid", "malformed voice cid")
+        },
+    }
+
+    let voice_dir = std.path.join(data_dir, "voice")
+    let root_real = std.sys.Fs.resolve(voice_dir) catch {
+        std.sys.IoError { .. } => return vp_json_err("404 Not Found", "NotFound", "voice note not found"),
+    }
+    let bin_joined = std.path.join(root_real.clone(), "$safe_id.bin")
+    let bin_real = std.sys.Fs.resolve(bin_joined) catch {
+        std.sys.IoError { .. } => return vp_json_err("404 Not Found", "NotFound", "voice note not found"),
+    }
+    let root_prefix = "$root_real/"
+    if !bin_real.starts_with(root_prefix) {
+        return vp_json_err("403 Forbidden", "PathTraversalDenied", "voice symlink escape refused fail-closed")
+    }
+
+    let mime = "audio/webm"
+    let meta_path = std.path.join(root_real, "$safe_id.meta.json")
+    let meta_raw = std.sys.Fs.read_text(meta_path) catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    if !meta_raw.is_empty() {
+        let meta_res = try std.json.decode<VoiceMeta>(meta_raw)
+        if meta_res is .Ok(m) {
+            if normalize_audio_mime(m.content_type) is .Some(norm_ct) {
+                mime = norm_ct
+            }
+        }
+    }
+
+    if head_only {
+        let fd = std.sys.Fs.open(bin_real.clone(), std.sys.OpenHow.Read) catch {
+            std.sys.IoError { .. } => return vp_json_err("404 Not Found", "NotFound", "voice note not found"),
+        }
+        let total = std.sys.Fs.size(fd) catch {
+            std.sys.IoError { .. } => 0,
+        }
+        let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+        let hdr = std.bytes.Bytes.with_capacity(512)
+        hdr.push_str("HTTP/1.1 200 OK\r\nContent-Type: ")
+        hdr.push_str(mime)
+        hdr.push_str("\r\nContent-Length: ")
+        hdr.push_u64(total)
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=86400, immutable\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        return hdr
+    }
+
+    // Full HTTP Range support (206 Partial Content): bytes=start-end, bytes=start-, bytes=-suffix
+    if range_hdr.starts_with("bytes=") {
+        let fd = std.sys.Fs.open(bin_real.clone(), std.sys.OpenHow.Read) catch {
+            std.sys.IoError { .. } => return vp_json_err("404 Not Found", "NotFound", "voice note not found"),
+        }
+        let total = std.sys.Fs.size(fd) catch {
+            std.sys.IoError { .. } => 0,
+        }
+        let .Some(br) = parse_byte_range(range_hdr, total, 2097152) else {
+            let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+            let empty_v: Vec<u8> = []
+            return vp_http_bytes_response("416 Range Not Satisfiable", "text/plain; charset=utf-8", empty_v.view_of(), "no-store", "Content-Range: bytes */$total\r\n", false)
+        }
+        let chunk_len = (br.end_inclusive - br.start) + 1
+        let chunk = std.bytes.Bytes.with_capacity(chunk_len)
+        let offset = br.start
+        let remaining = chunk_len
+        while remaining > 0 {
+            let n = std.sys.Fs.read_at(fd, offset, remaining, mut chunk) catch {
+                std.sys.IoError { .. } => 0,
+            }
+            if n == 0 {
+                break
+            }
+            offset += n
+            remaining -= n
+        }
+        let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+        let actual_end = if chunk.len() == 0 { br.start } else { br.start + chunk.len() - 1 }
+        let extra = "Accept-Ranges: bytes\r\nContent-Range: bytes ${br.start}-$actual_end/$total\r\n"
+        return vp_http_bytes_response("206 Partial Content", mime, chunk.view_of(), "public, max-age=86400, immutable", extra, false)
+    }
+
+    let raw = std.sys.Fs.read(bin_real) catch {
+        std.sys.IoError { .. } => return vp_json_err("404 Not Found", "NotFound", "voice note not found"),
+    }
+    vp_http_bytes_response("200 OK", mime, raw.view_of(), "public, max-age=86400, immutable", "Accept-Ranges: bytes\r\n", false)
+}
+
+// =============================================================================
+// 3. Binary-Safe HTTP/1.1 Request Reader (Handles Raw Audio + UTF-8 JSON)
+// =============================================================================
+
+priv fn find_crlfcrlf_offset(buf: std.bytes.Bytes) -> Option<u64> {
+    let n = buf.len()
+    if n < 4 {
+        return .None
+    }
+    for i in 0..(n - 3) {
+        if buf.byte(i) == 13 && buf.byte(i + 1) == 10 && buf.byte(i + 2) == 13 && buf.byte(i + 3) == 10 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Reads a complete HTTP/1.1 request without decoding binary bodies as UTF-8.
+/// Decodes only the header block `[0..hdr_end]` as UTF-8 and preserves exact raw body bytes up to `VOICE_MAX_BYTES + 262144`.
+pub fn read_full_http_request_bin(
+    conn: std.os.Fd,
+    mut buf: std.bytes.Bytes,
+) -> Option<ParsedHttpRequest> needs { std.sys.Net, std.sys.Stdio } {
+    buf.clear()
+    let tmp = std.bytes.Bytes.with_capacity(32768)
+    let hdr_pos: u64 = 0
+    let headers_done = false
+    let header_text = ""
+    let expected_total: u64 = 0
+    let max_wire_bytes: u64 = VOICE_MAX_BYTES + 262144
+
+    loop (reads: u64 = 0) {
+        if reads >= 2048 || buf.len() >= max_wire_bytes {
+            break
+        }
+        tmp.clear()
+        let n = std.sys.Net.recv(conn, mut tmp) catch {
+            std.sys.IoError { .. } => 0
+        }
+        if n == 0 {
+            break
+        }
+        buf.push_bytes(tmp.view_of())
+        if !headers_done {
+            if find_crlfcrlf_offset(buf) is .Some(pos) {
+                hdr_pos = pos
+                header_text = buf.to_str_range(0, pos) catch {
+                    std.Malformed { .. } => {
+                        std.sys.Stdio.eprintln("trana-blood: invalid utf8 http header")
+                        return .None
+                    }
+                }
+                headers_done = true
+                let cl_s = vp_header_val(header_text, "content-length")
+                let cl: u64 = if cl_s.is_empty() {
+                    0
+                } else {
+                    std.num.parse_u64(cl_s) catch {
+                        std.Malformed { .. } => 0,
+                        std.Overflow { .. } => 0,
+                    }
+                }
+                expected_total = hdr_pos + 4 + cl
+            }
+        }
+        if headers_done && buf.len() >= expected_total {
+            break
+        }
+        continue(reads + 1)
+    }
+
+    if !headers_done {
+        return .None
+    }
+    let body_start = hdr_pos + 4
+    let body_end = if expected_total > body_start && expected_total <= buf.len() {
+        expected_total
+    } else {
+        buf.len()
+    }
+    let body_len = if body_end > body_start { body_end - body_start } else { 0 }
+    let body_bytes = std.bytes.Bytes.with_capacity(body_len)
+    if body_len > 0 {
+        body_bytes.push_bytes(buf.view_range(body_start, body_end))
+    }
+    .Some(ParsedHttpRequest {
+        header_text: move header_text,
+        body_bytes: body_bytes.into_vec(),
+    })
+}
+
+/// Reconstruct UTF-8 HTTP request text for JSON/static handlers from a `ParsedHttpRequest`.
+pub fn parsed_req_to_utf8_str(req: ParsedHttpRequest) -> str {
+    let body_str = std.text.from_utf8(req.body_bytes.clone()) catch {
+        std.Malformed { .. } => "",
+    }
+    "${req.header_text}\r\n\r\n$body_str"
+}
+
+// =============================================================================
+// 4. Cached Sub-5ms `/api/rust-cells` Background Refresher (1.2s Per-Call Cap)
+// =============================================================================
+
+priv fn run_ce_cell_bounded(cell: str, op: str, arg: str, timeout_ns: u64) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("ce")
+    cmd.args.push("cell")
+    cmd.args.push("call")
+    cmd.args.push(cell.clone())
+    cmd.args.push(op.clone())
+    cmd.args.push(arg.clone())
+    cmd.timeout_ns = timeout_ns
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return "",
+        std.sys.Nonzero { .. } => return "",
+    }
+    out.stdout.trim()
+}
+
+pub fn initial_rust_cells_json() -> str {
+    let cells: Vec<RustCellStatus> = [
+        RustCellStatus {
+            cell_name: "foreman.feed",
+            host_node: "debian",
+            status: "warming",
+            summary: "Foreman Feed unified as scoped group ce://trana/groups/foreman-feed",
+        },
+        RustCellStatus {
+            cell_name: "trana.feed",
+            host_node: "debian",
+            status: "warming",
+            summary: "Public & space results feed (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.vote",
+            host_node: "debian + leif-desk",
+            status: "warming",
+            summary: "Reasons-first capability-gated voting (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.space",
+            host_node: "debian",
+            status: "warming",
+            summary: "Nested goal spaces over state.store (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "thread.live",
+            host_node: "debian + leif-desk + foreman-ops-1",
+            status: "warming",
+            summary: "Multi-node live conversation threads (Rust cell preserved)",
+        },
+    ]
+    std.json.encode(CachedRustCellsResp {
+        ok: true,
+        cached: true,
+        cached_at_s: 0,
+        cells: move cells,
+        live_feed_json: "",
+        live_votes_json: "",
+    })
+}
+
+pub fn probe_rust_cells_cached_json(now_s: u64) -> str needs { std.sys.Process } {
+    let per_call_ns: u64 = 1200000000
+    let ff_probe = run_ce_cell_bounded("foreman.feed", "Feed", "{\"limit\":1}", per_call_ns)
+    let feed_h = run_ce_cell_bounded("trana.feed", "HealthOp", "null", per_call_ns)
+    let vote_h = run_ce_cell_bounded("trana.vote", "HealthOp", "null", per_call_ns)
+    let space_h = run_ce_cell_bounded("trana.space", "HealthOp", "null", per_call_ns)
+    let thread_h = run_ce_cell_bounded("thread.live", "HealthOp", "null", per_call_ns)
+    let feed_recent = run_ce_cell_bounded("trana.feed", "Recent", "{\"limit\":8}", per_call_ns)
+    let vote_list = run_ce_cell_bounded("trana.vote", "List", "{}", per_call_ns)
+
+    let cells: Vec<RustCellStatus> = [
+        RustCellStatus {
+            cell_name: "foreman.feed",
+            host_node: "debian",
+            status: if ff_probe.starts_with("[") { "live" } else { "offline" },
+            summary: "Foreman Feed unified as scoped group ce://trana/groups/foreman-feed",
+        },
+        RustCellStatus {
+            cell_name: "trana.feed",
+            host_node: "debian",
+            status: if feed_h.contains("true") { "live" } else { "offline" },
+            summary: "Public & space results feed (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.vote",
+            host_node: "debian + leif-desk",
+            status: if vote_h.contains("true") { "live" } else { "offline" },
+            summary: "Reasons-first capability-gated voting (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "trana.space",
+            host_node: "debian",
+            status: if !space_h.is_empty() { "live" } else { "offline" },
+            summary: "Nested goal spaces over state.store (Rust cell preserved)",
+        },
+        RustCellStatus {
+            cell_name: "thread.live",
+            host_node: "debian + leif-desk + foreman-ops-1",
+            status: if thread_h.contains("true") { "live" } else { "offline" },
+            summary: "Multi-node live conversation threads (Rust cell preserved)",
+        },
+    ]
+    std.json.encode(CachedRustCellsResp {
+        ok: true,
+        cached: true,
+        cached_at_s: now_s,
+        cells: move cells,
+        live_feed_json: move feed_recent,
+        live_votes_json: move vote_list,
+    })
+}
+
+/// Lightweight background task refreshing `/api/rust-cells` every 30s so HTTP requests never block.
+pub fn run_rust_cells_refresher(
+    move cache: std.sync.Shared<std.sync.Mutex<RustCellsCache>>,
+) needs { std.sys.Process, std.sys.Clock } {
+    loop (round: u64 = 1) {
+        if round == 0 {
+            break
+        }
+        let wall_ns = std.time.wall_ns()
+        let now_s: u64 = if wall_ns > 0 { (wall_ns / 1000000000).to_u64() } else { 1798502400 + round * 30 }
+        let fresh_json = probe_rust_cells_cached_json(now_s)
+        std.sync.Shared.with_mutex(cache) { mut c =>
+            c.cached_json = move fresh_json
+            c.cached_at_s = now_s
+        }
+        std.time.sleep(std.time.seconds(30))
+        continue(round + 1)
+    }
+    std.sync.Shared.release_mutex(move cache)
+}
+
+// =============================================================================
+// 5. Async Durable `thread.live PostOnce` Mirror Worker (Zero HTTP Blocking)
+// =============================================================================
+
+pub fn run_thread_live_mirror(
+    move rx: std.sync.Receiver<ThreadMirrorJob>,
+) needs { std.sys.Process, std.sys.Stdio } {
+    let warned = false
+    loop (seq: u64 = 1) {
+        let job = rx.recv() catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        let req = ThreadLivePostOnceReq {
+            post: ThreadLivePostReq {
+                thread: job.thread_id.clone(),
+                by: job.author.clone(),
+                text: job.text.clone(),
+                reply_to: job.reply_to.clone(),
+            },
+            id: job.idempotency_id.clone(),
+        }
+        let arg = std.json.encode(req)
+        let cmd = std.sys.command("ce")
+        cmd.args.push("cell")
+        cmd.args.push("call")
+        cmd.args.push("thread.live")
+        cmd.args.push("PostOnce")
+        cmd.args.push(move arg)
+        cmd.timeout_ns = 2000000000
+        let ok = try {
+            let _ = std.sys.Process.run(cmd)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.sys.Nonzero { .. } => false,
+        }
+        if !ok && !warned {
+            std.sys.Stdio.eprintln("trana-blood: thread.live PostOnce async mirror unavailable or ungranted; local durable state + gossip remain active")
+            warned = true
+        }
+        continue(seq + 1)
+    }
+    std.sync.Receiver.release(move rx)
+}

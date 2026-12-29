@@ -12,12 +12,21 @@ pub struct CreateAccountReq {
 
 @derive(std.Json)
 pub struct PostMessageReq {
+    @std.Json(default)
     pub grant_id: str,
     pub room_id: str,
+    @std.Json(default)
     pub space: str,
+    @std.Json(default)
     pub text: str,
+    @std.Json(default)
     pub reply_to: str,
+    @std.Json(default)
     pub media_cid: str,
+    @std.Json(default)
+    pub voice_cid: str,
+    @std.Json(default)
+    pub client_msg_id: str,
 }
 
 @derive(std.Json)
@@ -261,6 +270,52 @@ pub struct ApplyGossipApiReq {
 }
 
 @derive(std.Json)
+pub struct CreateOrgApiReq {
+    pub grant_id: str,
+    pub slug: str,
+    pub name: str,
+    pub description: str,
+    pub visibility: GroupVisibility,
+}
+
+@derive(std.Json)
+pub struct CreateGroupApiReq {
+    pub grant_id: str,
+    pub org_id: str,
+    pub slug: str,
+    pub name: str,
+    pub description: str,
+    pub space: str,
+    pub kind: GroupKind,
+    pub visibility: GroupVisibility,
+    pub search_indexable: bool,
+}
+
+@derive(std.Json)
+pub struct PostGroupItemApiReq {
+    pub grant_id: str,
+    pub external_id: str,
+    pub kind: str,
+    pub author: str,
+    pub recipient: str,
+    pub title: str,
+    pub text: str,
+    pub reply_to: str,
+    pub media_cid: str,
+    pub links: Vec<str>,
+    pub tags: Vec<str>,
+    pub source_node: str,
+    pub source_seq: u64,
+    pub at_iso: str,
+}
+
+@derive(std.Json)
+pub struct BatchSyncGroupApiReq {
+    pub grant_id: str,
+    pub items: Vec<BatchSyncItemReq>,
+}
+
+@derive(std.Json)
 pub struct PublicStatusResp {
     pub ok: bool,
     pub public_enabled: bool,
@@ -329,7 +384,19 @@ priv struct StateStorePutReq {
     pub cap: str,
 }
 
-/// Complete v2.1.0 unified node state combining core Trana + PublicGate + Governance + Marketplace + CID/Gossip.
+/// Legacy v2.1.0 disk layout kept for zero-loss automatic migration into v2.2.0.
+@derive(std.Json)
+priv struct TranaNodeStateV21 {
+    pub core: TranaState,
+    pub public_gate: PublicGateState,
+    pub governance: GovernanceState,
+    pub marketplace: MarketplaceState,
+    pub cid_store: CidStore,
+    pub gossip: GossipLog,
+}
+
+/// Complete v2.2.0 unified node state combining core Trana + PublicGate + Governance +
+/// Marketplace + CID/Gossip + Scoped Orgs/Groups/Foreman-Feed/Search.
 @derive(std.Json)
 pub struct TranaNodeState {
     pub core: TranaState,
@@ -338,6 +405,7 @@ pub struct TranaNodeState {
     pub marketplace: MarketplaceState,
     pub cid_store: CidStore,
     pub gossip: GossipLog,
+    pub org_groups: OrgGroupsState,
 }
 
 priv struct ServerBox {
@@ -348,6 +416,7 @@ priv struct ServerBox {
 priv struct DispatchOutcome {
     response: std.bytes.Bytes,
     snapshot_json: Option<str>,
+    mirror_job: Option<ThreadMirrorJob>,
 }
 
 priv fn empty_gossip_event(now_s: u64) -> GossipEvent {
@@ -767,15 +836,63 @@ pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSta
         marketplace: move mkt,
         cid_store: move cstore,
         gossip: move glog,
+        org_groups: empty_org_groups_state(),
     }
     ensure_v21_enhancements(mut ns, now_s)
+    ensure_v22_org_groups(mut ns, now_s)
     ns
+}
+
+/// Idempotently upgrade any v2.1/v2.2 node state with canonical Organizations, Scoped Groups
+/// (`org:ce-net`, `group:foreman-feed` at `ce://trana/groups/foreman-feed`), and scoped grants
+/// without clobbering existing rooms, grants, messages, or sibling agent data.
+pub fn ensure_v22_org_groups(mut ns: TranaNodeState, now_s: u64) {
+    ns.core.version = "2.2.0"
+    ensure_default_orgs_and_groups(mut ns.core, mut ns.org_groups, now_s)
+}
+
+/// Decode persisted JSON state supporting zero-loss migration from v2.1.0 -> v2.2.0.
+pub fn decode_node_state_with_migration(
+    raw: str,
+    node_id: str,
+    network_id: str,
+    now_s: u64,
+) -> TranaNodeState {
+    let v22_res = try std.json.decode<TranaNodeState>(raw)
+    match v22_res {
+        .Ok(decoded) => {
+            ensure_v21_enhancements(mut decoded, now_s)
+            ensure_v22_org_groups(mut decoded, now_s)
+            return decoded
+        },
+        .Err(_) => {},
+    }
+    let v21_res = try std.json.decode<TranaNodeStateV21>(raw)
+    match v21_res {
+        .Ok(v21) => {
+            let upgraded = TranaNodeState {
+                core: move v21.core,
+                public_gate: move v21.public_gate,
+                governance: move v21.governance,
+                marketplace: move v21.marketplace,
+                cid_store: move v21.cid_store,
+                gossip: move v21.gossip,
+                org_groups: empty_org_groups_state(),
+            }
+            ensure_v21_enhancements(mut upgraded, now_s)
+            ensure_v22_org_groups(mut upgraded, now_s)
+            return upgraded
+        },
+        .Err(_) => {},
+    }
+    seed_full_node(node_id, network_id, now_s)
 }
 
 priv fn persist_node_state(path: str, ns: TranaNodeState) -> str needs { std.sys.Fs } {
     let encoded = std.json.encode(ns)
     if !path.is_empty() {
-        let _ = std.sys.write_text(path, encoded.clone()) catch {
+        let bytes = std.bytes.of_str(encoded.clone())
+        let _ = std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
             std.sys.IoError { .. } => ()
         }
     }
@@ -784,7 +901,8 @@ priv fn persist_node_state(path: str, ns: TranaNodeState) -> str needs { std.sys
 
 priv fn write_snapshot_file(path: str, encoded: str) needs { std.sys.Fs } {
     if !path.is_empty() {
-        let _ = std.sys.write_text(path, encoded) catch {
+        let bytes = std.bytes.of_str(encoded)
+        let _ = std.sys.Fs.write_atomic(path, bytes.view_of()) catch {
             std.sys.IoError { .. } => ()
         }
     }
@@ -810,10 +928,7 @@ pub fn load_or_seed_node(data_dir: str, node_id: str, network_id: str, now_s: u6
             },
         }
         if !raw.is_empty() {
-            let decoded = std.json.decode<TranaNodeState>(raw) catch {
-                std.json.Bad { .. } => seed_full_node(node_id, network_id, now_s),
-            }
-            ensure_v21_enhancements(mut decoded, now_s)
+            let decoded = decode_node_state_with_migration(raw, node_id, network_id, now_s)
             let _ = persist_node_state(state_path, decoded)
             return decoded
         }
@@ -905,10 +1020,17 @@ priv fn bridge_rust_cells() -> RustCellsResp needs { std.sys.Process } {
     let vote_h = run_ce_cell("trana.vote", "HealthOp", "null")
     let space_h = run_ce_cell("trana.space", "HealthOp", "null")
     let thread_h = run_ce_cell("thread.live", "HealthOp", "null")
+    let ff_probe = run_ce_cell("foreman.feed", "Feed", "{\"limit\":1}")
     let feed_recent = run_ce_cell("trana.feed", "Recent", "{\"limit\":8}")
     let vote_list = run_ce_cell("trana.vote", "List", "{}")
 
     let cells: Vec<RustCellStatus> = [
+        RustCellStatus {
+            cell_name: "foreman.feed",
+            host_node: "debian",
+            status: if ff_probe.starts_with("[") { "live" } else { "offline" },
+            summary: "Foreman Feed unified as scoped group ce://trana/groups/foreman-feed",
+        },
         RustCellStatus {
             cell_name: "trana.feed",
             host_node: "debian",
@@ -1045,7 +1167,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.1.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1077,11 +1199,19 @@ priv fn json_ok(payload: str) -> std.bytes.Bytes {
 }
 
 priv fn ok_no_snap(move resp: std.bytes.Bytes) -> DispatchOutcome {
-    DispatchOutcome { response: move resp, snapshot_json: .None }
+    DispatchOutcome { response: move resp, snapshot_json: .None, mirror_job: .None }
 }
 
 priv fn ok_with_snap(move resp: std.bytes.Bytes, move snap: str) -> DispatchOutcome {
-    DispatchOutcome { response: move resp, snapshot_json: .Some(move snap) }
+    DispatchOutcome { response: move resp, snapshot_json: .Some(move snap), mirror_job: .None }
+}
+
+priv fn ok_with_snap_and_mirror(
+    move resp: std.bytes.Bytes,
+    move snap: str,
+    move mirror: ThreadMirrorJob,
+) -> DispatchOutcome {
+    DispatchOutcome { response: move resp, snapshot_json: .Some(move snap), mirror_job: .Some(move mirror) }
 }
 
 priv fn serve_static_file(web_dir: str, rel_path: str, content_type: str, head_only: bool) -> std.bytes.Bytes needs { std.sys.Fs } {
@@ -1161,7 +1291,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.1.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1292,6 +1422,47 @@ priv fn extract_header_val(req: str, lower_key: str, _title_key: str) -> str {
     ""
 }
 
+priv fn hex_val_byte(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 {
+        return .Some(b - 48)
+    }
+    if b >= 65 && b <= 70 {
+        return .Some(b - 55)
+    }
+    if b >= 97 && b <= 102 {
+        return .Some(b - 87)
+    }
+    .None
+}
+
+/// Pure-Blood percent & `+` URL query decoder (e.g. `Blood%20CI` or `Blood+CI` -> `Blood CI`).
+pub fn url_decode_query(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    loop (i: u64 = 0) {
+        if i >= n {
+            break
+        }
+        let b = s.byte(i)
+        if b == 43 {
+            // '+' -> ' '
+            out.push_byte(32)
+            continue(i + 1)
+        }
+        if b == 37 && i + 2 < n {
+            let hi = hex_val_byte(s.byte(i + 1))
+            let lo = hex_val_byte(s.byte(i + 2))
+            if hi is .Some(h) && lo is .Some(l) {
+                out.push_byte((h * 16) + l)
+                continue(i + 3)
+            }
+        }
+        out.push_byte(b)
+        continue(i + 1)
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
 priv fn parse_query_param(raw_path: str, key: str) -> str {
     let q_parts = raw_path.split("?")
     if q_parts.len() < 2 {
@@ -1303,11 +1474,32 @@ priv fn parse_query_param(raw_path: str, key: str) -> str {
         if pair.starts_with(prefix) {
             let start = prefix.len()
             if start <= pair.len() {
-                return pair[start..pair.len()].clone()
+                return url_decode_query(pair[start..pair.len()].clone())
             }
         }
     }
     ""
+}
+
+priv fn parse_query_u64(raw_path: str, key: str, default_val: u64) -> u64 {
+    let s = parse_query_param(raw_path, key)
+    if s.is_empty() {
+        return default_val
+    }
+    std.num.parse_u64(s) catch {
+        std.Malformed { .. } => default_val,
+        std.Overflow { .. } => default_val,
+    }
+}
+
+priv fn auth_err_status(e: TranaError) -> str {
+    match e {
+        .MissingGrant => "401 Unauthorized",
+        .InvalidInput => "400 Bad Request",
+        .NotFound => "404 Not Found",
+        .AlreadyExists => "409 Conflict",
+        _ => "403 Forbidden",
+    }
 }
 
 priv fn parse_content_length(req: str) -> u64 {
@@ -1432,6 +1624,13 @@ priv fn try_handle_static_request(
         if path == "/videos" || path == "/videos/" {
             return .Some(build_redirect_response("/"))
         }
+        if path.starts_with("/groups/") {
+            let accept_hdr = ascii_lower_str(extract_header_val(raw_req, "accept", "Accept"))
+            let grant_hdr = extract_header_val(raw_req, "x-trana-grant", "X-Trana-Grant")
+            if !accept_hdr.contains("application/json") && grant_hdr.is_empty() {
+                return .Some(serve_static_file(web_dir, "index.html", "text/html; charset=utf-8", is_head))
+            }
+        }
         if path.starts_with("/cinema/") {
             let rel = path[8..path.len()].clone()
             let range_hdr = extract_header_val(raw_req, "range", "Range")
@@ -1442,27 +1641,164 @@ priv fn try_handle_static_request(
     .None
 }
 
-/// Lock-free handler for static web files, binary `/cinema/...` assets, and bridged Rust cells.
-/// Executes completely outside the node state mutex so static & cinema traffic scales linearly across all workers.
+/// Lock-free handler for static web files, binary `/cinema/...` assets, `/api/voice/<cid>` Range streaming,
+/// and sub-5ms cached `/api/rust-cells` snapshots.
+/// Executes completely outside the node state mutex so static, voice, cinema, and rust-cells scale linearly.
 priv fn try_handle_lockfree_request(
     web_dir: str,
     cinema_dir: str,
-    raw_req: str,
-) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Process } {
-    if try_handle_static_request(web_dir, cinema_dir, raw_req) is .Some(resp) {
+    data_dir: str,
+    rust_cache: std.sync.Shared<std.sync.Mutex<RustCellsCache>>,
+    header_text: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    if try_handle_static_request(web_dir, cinema_dir, header_text) is .Some(resp) {
         return .Some(move resp)
     }
-    let parts = parse_method_and_path(raw_req)
+    let parts = parse_method_and_path(header_text)
     if parts.len() >= 2 {
         let method = parts[0].clone()
-        let path_parts = parts[1].split("?")
+        let raw_path = parts[1].clone()
+        let path_parts = raw_path.split("?")
         let path = path_parts[0].clone()
+        let is_head = method == "HEAD"
+
+        if (method == "GET" || is_head) && path.starts_with("/api/voice/") {
+            let raw_cid = path[11..path.len()].clone()
+            let range_hdr = extract_header_val(header_text, "range", "Range")
+            return .Some(serve_voice_file(data_dir, raw_cid, range_hdr, is_head))
+        }
         if method == "GET" && path == "/api/rust-cells" {
-            let bridged = bridge_rust_cells()
-            return .Some(json_ok(std.json.encode(bridged)))
+            let cached_json = std.sync.Shared.with_mutex(rust_cache) { c =>
+                c.cached_json.clone()
+            }
+            return .Some(json_ok(cached_json))
         }
     }
     .None
+}
+
+/// Binary-safe handler for `POST /api/voice` supporting both raw audio bodies (`audio/webm`, `audio/mp4`,
+/// `audio/ogg`, `audio/wav`, `audio/mpeg`, `audio/aac`) and base64 JSON envelopes (`VoiceUploadJsonReq`).
+/// Enforces fail-closed `Right.ChatPost` or `Right.MediaPublish` BEFORE touching disk.
+priv fn try_handle_voice_upload(
+    req: ParsedHttpRequest,
+    shared_state: std.sync.Shared<std.sync.Mutex<ServerBox>>,
+    data_dir: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let parts = parse_method_and_path(req.header_text)
+    if parts.len() < 2 {
+        return .None
+    }
+    let method = parts[0].clone()
+    let raw_path = parts[1].clone()
+    let path_parts = raw_path.split("?")
+    let path = path_parts[0].clone()
+    if method != "POST" || path != "/api/voice" {
+        return .None
+    }
+
+    let hdr_ct = extract_header_val(req.header_text, "content-type", "Content-Type")
+    let hdr_grant = extract_header_val(req.header_text, "x-trana-grant", "X-Trana-Grant")
+    let hdr_space = extract_header_val(req.header_text, "x-trana-space", "X-Trana-Space")
+    let hdr_room = extract_header_val(req.header_text, "x-trana-room", "X-Trana-Room")
+    let hdr_fname = extract_header_val(req.header_text, "x-trana-filename", "X-Trana-Filename")
+    let hdr_dur = extract_header_val(req.header_text, "x-trana-duration", "X-Trana-Duration")
+
+    let gid = if !hdr_grant.is_empty() { hdr_grant } else { parse_query_param(raw_path, "grant_id") }
+    let space = if !hdr_space.is_empty() { hdr_space } else { parse_query_param(raw_path, "space") }
+    let room_id = if !hdr_room.is_empty() { hdr_room } else { parse_query_param(raw_path, "room_id") }
+    let filename = if !hdr_fname.is_empty() { hdr_fname } else { parse_query_param(raw_path, "filename") }
+    let duration_s: u64 = if !hdr_dur.is_empty() {
+        std.num.parse_u64(hdr_dur) catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 0,
+        }
+    } else {
+        parse_query_u64(raw_path, "duration_s", 0)
+    }
+
+    let raw_ct_low = ascii_lower_str(hdr_ct.trim())
+    let audio_bytes: Vec<u8> = []
+    let audio_ct = ""
+
+    if raw_ct_low.starts_with("application/json") {
+        let body_str = std.text.from_utf8(req.body_bytes.clone()) catch {
+            std.Malformed { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid utf8 voice json")),
+        }
+        let jreq = std.json.decode<VoiceUploadJsonReq>(body_str) catch {
+            std.json.Bad { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid voice upload json")),
+        }
+        if !jreq.grant_id.is_empty() {
+            gid = jreq.grant_id.clone()
+        }
+        if !jreq.space.is_empty() {
+            space = jreq.space.clone()
+        }
+        if !jreq.room_id.is_empty() {
+            room_id = jreq.room_id.clone()
+        }
+        if !jreq.filename.is_empty() {
+            filename = jreq.filename.clone()
+        }
+        if jreq.duration_s > 0 {
+            duration_s = jreq.duration_s
+        }
+        audio_ct = if !jreq.content_type.is_empty() { jreq.content_type.clone() } else { "audio/webm" }
+        audio_bytes = decode_voice_base64(jreq.audio_base64) catch {
+            std.Malformed { .. } => return .Some(json_err("400 Bad Request", "InvalidBase64", "malformed audio_base64 payload")),
+        }
+    } else {
+        let q_ct = parse_query_param(raw_path, "content_type")
+        audio_ct = if !hdr_ct.is_empty() && !raw_ct_low.starts_with("application/octet-stream") {
+            hdr_ct
+        } else if !q_ct.is_empty() {
+            q_ct
+        } else {
+            "audio/webm"
+        }
+        audio_bytes = req.body_bytes.clone()
+    }
+
+    if audio_bytes.is_empty() {
+        return .Some(json_err("400 Bad Request", "InvalidInput", "empty audio payload"))
+    }
+    if audio_bytes.len() > VOICE_MAX_BYTES {
+        return .Some(json_err("413 Payload Too Large", "PayloadTooLarge", "voice note exceeds 10 MiB limit"))
+    }
+    let norm_ct = match normalize_audio_mime(audio_ct) {
+        .Some(ct) => ct,
+        .None => return .Some(json_err("400 Bad Request", "UnsupportedAudioType", "allowed types: audio/webm, audio/mp4, audio/ogg, audio/wav, audio/mpeg, audio/aac")),
+    }
+    let eff_space = if space.trim().is_empty() { "global" } else { space.trim() }
+
+    // Fail-closed capability authorization (Right.ChatPost or Right.MediaPublish) before any disk write
+    let auth_out = std.sync.Shared.with_mutex(shared_state) { mut sbox =>
+        sbox.req_tick += 1
+        let ts = now_secs(sbox.req_tick)
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(sbox.ns.core, gid) }
+        let res = try authorize_voice_upload(sbox.ns.core, g, eff_space.clone(), ts)
+        (res, ts)
+    }
+    let (auth_res, ts) = auth_out
+    let caller = match auth_res {
+        .Ok(c) => c,
+        .Err(e) => return .Some(json_err(auth_err_status(e), err_name(e), "voice upload capability denied")),
+    }
+
+    let uploaded = store_voice_note_fs(
+        data_dir,
+        norm_ct,
+        audio_bytes.view_of(),
+        duration_s,
+        filename,
+        room_id,
+        eff_space,
+        caller.subject.clone(),
+        ts,
+    ) catch {
+        std.sys.IoError { .. } => return .Some(json_err("500 Internal Server Error", "StorageError", "failed persisting voice note")),
+    }
+    .Some(json_ok(std.json.encode(uploaded)))
 }
 
 priv fn build_public_status_resp(pgate: PublicGateState, now_s: u64) -> PublicStatusResp {
@@ -1538,6 +1874,12 @@ priv fn handle_stateful_api_request(
         }
         let st = build_public_status_resp(ns.public_gate, now_s)
         return ok_no_snap(json_ok(std.json.encode(st)))
+    }
+
+    // API: Sanitized Public Boot Feed (`https://app.trana.app/`) — ZERO grants, ZERO private/`org-*` items
+    if method == "GET" && path == "/api/public/feed" {
+        let feed = build_public_feed(ns)
+        return ok_no_snap(json_ok(std.json.encode(feed)))
     }
 
     // API: Core state snapshot (back-compat with v1.0)
@@ -1958,21 +2300,85 @@ priv fn handle_stateful_api_request(
         return ok_with_snap(json_ok(std.json.encode(r)), move snap)
     }
 
-    // POST /api/messages
+    // POST /api/messages — Idempotent guaranteed delivery + voice_cid + async thread.live PostOnce mirror
     if method == "POST" && path == "/api/messages" {
         let req = std.json.decode<PostMessageReq>(body) catch {
             std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid message json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
-        let m = post_message(mut ns.core, g, req.room_id, req.space, req.text, req.reply_to, req.media_cid, now_s) catch {
+        let posted = post_message_guaranteed(
+            mut ns.core,
+            g,
+            req.room_id,
+            req.space,
+            req.text,
+            req.reply_to,
+            req.media_cid,
+            req.voice_cid,
+            req.client_msg_id,
+            now_s,
+        ) catch {
             e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "message post denied"))
         }
-        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MessagePosted, m.space, m.msg_id, "{\"op\":\"msg\"}", now_s) catch {
+        let m = posted.message
+        if posted.deduplicated {
+            let receipt = MessageDeliveryReceipt {
+                ok: true,
+                msg_id: m.msg_id.clone(),
+                room_id: m.room_id.clone(),
+                space: m.space.clone(),
+                network: m.network.clone(),
+                author: m.author.clone(),
+                text: m.text.clone(),
+                reply_to: m.reply_to.clone(),
+                media_cid: m.media_cid.clone(),
+                voice_cid: m.voice_cid.clone(),
+                client_msg_id: m.client_msg_id.clone(),
+                created_at_s: m.created_at_s,
+                persisted: true,
+                gossip_seq: ns.gossip.head_cursor,
+                deduplicated: true,
+            }
+            return ok_no_snap(json_ok(std.json.encode(receipt)))
+        }
+        let ev = append_gossip_event(mut ns.gossip, GossipEventKind.MessagePosted, m.space, m.msg_id, "{\"op\":\"msg\"}", now_s) catch {
             _ => empty_gossip_event(now_s)
         }
+        let receipt = MessageDeliveryReceipt {
+            ok: true,
+            msg_id: m.msg_id.clone(),
+            room_id: m.room_id.clone(),
+            space: m.space.clone(),
+            network: m.network.clone(),
+            author: m.author.clone(),
+            text: m.text.clone(),
+            reply_to: m.reply_to.clone(),
+            media_cid: m.media_cid.clone(),
+            voice_cid: m.voice_cid.clone(),
+            client_msg_id: m.client_msg_id.clone(),
+            created_at_s: m.created_at_s,
+            persisted: true,
+            gossip_seq: ev.local_seq,
+            deduplicated: false,
+        }
+        let mirror_text = if !m.voice_cid.is_empty() && !m.text.is_empty() {
+            "${m.text} [voice:${m.voice_cid}]"
+        } else if !m.voice_cid.is_empty() {
+            "[Voice note ${m.voice_cid}]"
+        } else {
+            m.text.clone()
+        }
+        let mirror_id = if !m.client_msg_id.is_empty() { m.client_msg_id.clone() } else { m.msg_id.clone() }
+        let mirror = ThreadMirrorJob {
+            thread_id: "trana-mirror:${m.room_id}",
+            idempotency_id: move mirror_id,
+            author: m.author.clone(),
+            text: move mirror_text,
+            reply_to: m.reply_to.clone(),
+        }
         let snap = std.json.encode(ns)
-        return ok_with_snap(json_ok(std.json.encode(m)), move snap)
+        return ok_with_snap_and_mirror(json_ok(std.json.encode(receipt)), move snap, move mirror)
     }
 
     // POST /api/media
@@ -2118,6 +2524,188 @@ priv fn handle_stateful_api_request(
         return ok_with_snap(json_ok(std.json.encode(res)), move snap)
     }
 
+    // =========================================================================
+    // v2.2.0 Scoped Organizations, Groups (`group:foreman-feed`), Headless Feeds,
+    // Idempotent Bridge Sync, and Pluggable Search Index (STRICT FAIL-CLOSED 401/403)
+    // =========================================================================
+
+    // GET /api/orgs — List organizations visible to caller's scoped grant (NO onboarding fallback!)
+    if method == "GET" && path == "/api/orgs" {
+        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let res = list_organizations(ns.core, ns.org_groups, g, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability grant required for /api/orgs"))
+        }
+        return ok_no_snap(json_ok(std.json.encode(res)))
+    }
+
+    // POST /api/orgs — Create scoped organization (`Right.OrgManage` / `Right.Admin`)
+    if method == "POST" && path == "/api/orgs" {
+        let req = std.json.decode<CreateOrgApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid organization json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let org = create_organization(ns.core, mut ns.org_groups, g, req.slug, req.name, req.description, req.visibility, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "organization creation denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(org)), move snap)
+    }
+
+    // GET /api/groups (?org=...) — List groups strictly filtered by caller's authorized spaces
+    if method == "GET" && path == "/api/groups" {
+        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let org_f = parse_query_param(raw_path, "org")
+        let res = list_groups(ns.core, ns.org_groups, g, org_f, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability grant required for /api/groups"))
+        }
+        return ok_no_snap(json_ok(std.json.encode(res)))
+    }
+
+    // POST /api/groups — Create scoped group inside an organization
+    if method == "POST" && path == "/api/groups" {
+        let req = std.json.decode<CreateGroupApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid group json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let grp = create_scoped_group(
+            ns.core,
+            mut ns.org_groups,
+            g,
+            req.org_id,
+            req.slug,
+            req.name,
+            req.description,
+            req.space,
+            req.kind,
+            req.visibility,
+            req.search_indexable,
+            now_s,
+        ) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "group creation denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(grp)), move snap)
+    }
+
+    // Scoped Group routes: /api/groups/<slug>[/feed|/post|/items|/batch-sync] and JSON /groups/<slug>
+    if path.starts_with("/api/groups/") || path.starts_with("/groups/") {
+        let rest = if path.starts_with("/api/groups/") {
+            path[12..path.len()].clone()
+        } else {
+            path[8..path.len()].clone()
+        }
+        let segs = rest.split("/")
+        let group_key = if segs.len() >= 1 { url_decode_query(segs[0].clone()) } else { "" }
+        let sub = if segs.len() >= 2 { segs[1].clone() } else { "" }
+
+        // GET /api/groups/<slug> (metadata) or GET /api/groups/<slug>/feed (or GET /groups/<slug> with JSON/grant)
+        if method == "GET" && (sub.is_empty() || sub == "feed" || sub == "items") {
+            let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+            if path.starts_with("/api/groups/") && sub.is_empty() {
+                let grp = get_group_authorized(ns.core, ns.org_groups, g, group_key, now_s) catch {
+                    e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for group metadata"))
+                }
+                return ok_no_snap(json_ok(std.json.encode(grp)))
+            }
+            let kf = parse_query_param(raw_path, "kind")
+            let af = parse_query_param(raw_path, "author")
+            let qf = parse_query_param(raw_path, "q")
+            let before_seq = parse_query_u64(raw_path, "before_seq", 0)
+            let limit = parse_query_u64(raw_path, "limit", 50)
+            let resp = read_group_feed(ns.core, ns.org_groups, g, group_key, kf, af, qf, before_seq, limit, now_s) catch {
+                e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for group feed"))
+            }
+            return ok_no_snap(json_ok(std.json.encode(resp)))
+        }
+
+        // POST /api/groups/<slug>/post or /api/groups/<slug>/items — Idempotent PostOnce into scoped group
+        if method == "POST" && (sub == "post" || sub == "items") {
+            let req = std.json.decode<PostGroupItemApiReq>(body) catch {
+                std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid group post json"))
+            }
+            let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+            let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+            let resp = post_group_item(
+                ns.core,
+                mut ns.org_groups,
+                g,
+                group_key,
+                req.external_id,
+                req.kind,
+                req.author,
+                req.recipient,
+                req.title,
+                req.text,
+                req.reply_to,
+                req.media_cid,
+                move req.links,
+                move req.tags,
+                req.source_node,
+                req.source_seq,
+                req.at_iso,
+                now_s,
+            ) catch {
+                e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for group post"))
+            }
+            if !resp.deduplicated {
+                let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MessagePosted, resp.item.space, resp.item.item_id, "{\"op\":\"group_post\"}", now_s) catch {
+                    _ => empty_gossip_event(now_s)
+                }
+                let snap = std.json.encode(ns)
+                return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+            }
+            return ok_no_snap(json_ok(std.json.encode(resp)))
+        }
+
+        // POST /api/groups/<slug>/batch-sync — Atomic idempotent bridge sync (Foreman Feed -> Trana)
+        if method == "POST" && sub == "batch-sync" {
+            let req = std.json.decode<BatchSyncGroupApiReq>(body) catch {
+                std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid batch sync json"))
+            }
+            let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+            let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+            let resp = batch_sync_group_items(ns.core, mut ns.org_groups, g, group_key, move req.items, now_s) catch {
+                e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for batch sync"))
+            }
+            if resp.inserted > 0 {
+                let snap = std.json.encode(ns)
+                return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+            }
+            return ok_no_snap(json_ok(std.json.encode(resp)))
+        }
+    }
+
+    // GET /api/search (?q=&group=&org=&space=&kind=&author=&limit=) — Scoped Pluggable Search API
+    if method == "GET" && path == "/api/search" {
+        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let q = parse_query_param(raw_path, "q")
+        let grp = parse_query_param(raw_path, "group")
+        let org = parse_query_param(raw_path, "org")
+        let sp = parse_query_param(raw_path, "space")
+        let kind = parse_query_param(raw_path, "kind")
+        let author = parse_query_param(raw_path, "author")
+        let limit = parse_query_u64(raw_path, "limit", 25)
+        let resp = search_trana(ns.core, ns.org_groups, ns.cid_store, g, q, grp, org, sp, kind, author, limit, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for /api/search"))
+        }
+        return ok_no_snap(json_ok(std.json.encode(resp)))
+    }
+
+    // GET /api/search/index (?since_cursor=&limit=&group=&space=) — Incremental Search-Engine Export
+    if method == "GET" && path == "/api/search/index" {
+        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let since = parse_query_u64(raw_path, "since_cursor", 0)
+        let limit = parse_query_u64(raw_path, "limit", 100)
+        let grp = parse_query_param(raw_path, "group")
+        let sp = parse_query_param(raw_path, "space")
+        let resp = export_search_index(ns.core, ns.org_groups, ns.cid_store, g, since, limit, grp, sp, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for /api/search/index"))
+        }
+        return ok_no_snap(json_ok(std.json.encode(resp)))
+    }
+
     ok_no_snap(json_err("404 Not Found", "NotFound", "unknown route $path"))
 }
 
@@ -2130,6 +2718,9 @@ pub fn dispatch_http_for_test(
     if check_cinema_path_guard(raw_req) is .Some(denied) {
         return denied.to_str() catch { _ => "" }
     }
+    if check_voice_path_guard(raw_req) is .Some(denied) {
+        return denied.to_str() catch { _ => "" }
+    }
     let out = handle_stateful_api_request(mut ns, raw_req, now_s)
     out.response.to_str() catch { _ => "" }
 }
@@ -2137,23 +2728,30 @@ pub fn dispatch_http_for_test(
 priv fn run_http_worker(
     move rx: std.sync.Receiver<std.os.Fd>,
     move shared_state: std.sync.Shared<std.sync.Mutex<ServerBox>>,
+    move rust_cache: std.sync.Shared<std.sync.Mutex<RustCellsCache>>,
     move repl_sink: std.sync.Sink<str>,
+    move mirror_sink: std.sync.Sink<ThreadMirrorJob>,
     web_dir: str,
     cinema_dir: str,
+    data_dir: str,
     state_path: str,
-) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
     let buf = std.bytes.Bytes.with_capacity(65536)
     loop (handled: u64 = 0) {
         let conn = rx.recv() catch {
             std.sync.ChannelClosed { .. } => break
         }
-        let raw = read_full_http_request(conn, mut buf)
-        if !raw.is_empty() {
-            if try_handle_lockfree_request(web_dir, cinema_dir, raw) is .Some(resp) {
+        if read_full_http_request_bin(conn, mut buf) is .Some(parsed) {
+            if try_handle_lockfree_request(web_dir, cinema_dir, data_dir, rust_cache, parsed.header_text) is .Some(resp) {
                 std.sys.Net.send(conn, resp.view_of()) catch {
                     std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: static socket send error")
                 }
+            } else if try_handle_voice_upload(parsed, shared_state, data_dir) is .Some(vresp) {
+                std.sys.Net.send(conn, vresp.view_of()) catch {
+                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: voice socket send error")
+                }
             } else {
+                let raw = parsed_req_to_utf8_str(parsed)
                 let outcome = std.sync.Shared.with_mutex(shared_state) { mut sbox =>
                     sbox.req_tick += 1
                     let ts = now_secs(sbox.req_tick)
@@ -2166,6 +2764,9 @@ priv fn run_http_worker(
                 if outcome.snapshot_json is .Some(snap) {
                     let _ = repl_sink.try_send(move snap)
                 }
+                if outcome.mirror_job is .Some(job) {
+                    let _ = mirror_sink.try_send(move job)
+                }
                 std.sys.Net.send(conn, outcome.response.view_of()) catch {
                     std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: api socket send error")
                 }
@@ -2176,12 +2777,14 @@ priv fn run_http_worker(
     }
     std.sync.Receiver.release(move rx)
     std.sync.Shared.release_mutex(move shared_state)
+    std.sync.Shared.release_mutex(move rust_cache)
     std.sync.Sink.release(move repl_sink)
+    std.sync.Sink.release(move mirror_sink)
 }
 
 /// Concurrent Multi-Connection Pure Blood HTTP/1.1 Server bound strictly to 127.0.0.1:<port>.
-/// Uses PoolTasks + 16 concurrent worker threads + lock-free static/cinema binary serving +
-/// dedicated async state.store replication worker for zero head-of-line blocking and zero timeouts.
+/// Uses PoolTasks + 16 concurrent worker threads + lock-free static/cinema/voice Range 206 streaming +
+/// sub-5ms cached `/api/rust-cells` background refresher + async `state.store` & `thread.live PostOnce` mirrors.
 pub fn serve_http(
     port: u16,
     web_dir: str,
@@ -2189,7 +2792,7 @@ pub fn serve_http(
     node_id: str,
     network_id: str,
     cinema_dir_arg: str,
-) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
+) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let tick: u64 = 1
     let ns = load_or_seed_node(data_dir, node_id, network_id, now_secs(tick))
     let state_path = std.path.join(data_dir, "trana-node-v2.json")
@@ -2203,74 +2806,103 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.1.0 concurrent (16 workers) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.2.0 concurrent (16 workers + cached rust-cells + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)
+    let mirror_ch: std.sync.Channel<ThreadMirrorJob> = std.sync.Channel.new(32)
     let conn_sink = conn_ch.sink()
     let repl_sink = repl_ch.sink()
+    let mirror_sink = mirror_ch.sink()
     let shared_state = std.sync.Shared.new_mutex(ServerBox { ns: move ns, req_tick: 2 })
+    let rust_cache = std.sync.Shared.new_mutex(RustCellsCache {
+        cached_json: initial_rust_cells_json(),
+        cached_at_s: 0,
+    })
     let repl_node = node_id.clone()
 
     std.sync.Channel.with_receiver(conn_ch) { conn_rx =>
         std.sync.Channel.with_receiver(repl_ch) { repl_rx =>
-            scope {
-                let repl_task = fork {
-                    let r_rx = repl_rx.share()
-                    run_state_store_replicator(move r_rx, repl_node.clone())
-                }
+            std.sync.Channel.with_receiver(mirror_ch) { mirror_rx =>
+                scope {
+                    let repl_task = fork {
+                        let r_rx = repl_rx.share()
+                        run_state_store_replicator(move r_rx, repl_node.clone())
+                    }
 
-                let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-                for _w in 0..16 {
-                    let t = fork {
-                        let w_rx = conn_rx.share()
-                        let w_state = shared_state.share()
-                        let w_repl = repl_sink.share()
-                        run_http_worker(
-                            move w_rx,
-                            move w_state,
-                            move w_repl,
-                            web_dir.clone(),
-                            resolved_cinema.clone(),
-                            state_path.clone(),
-                        )
+                    let mirror_task = fork {
+                        let m_rx = mirror_rx.share()
+                        run_thread_live_mirror(move m_rx)
                     }
-                    workers.push_linear(move t)
-                }
 
-                loop (accepted: u64 = 1) {
-                    if accepted == 0 {
-                        break
+                    let rust_refresh_task = fork {
+                        let rc = rust_cache.share()
+                        run_rust_cells_refresher(move rc)
                     }
-                    let conn = std.sys.Net.accept(listener) catch {
-                        std.sys.IoError { .. } => continue(accepted + 1)
+
+                    let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+                    for _w in 0..16 {
+                        let t = fork {
+                            let w_rx = conn_rx.share()
+                            let w_state = shared_state.share()
+                            let w_cache = rust_cache.share()
+                            let w_repl = repl_sink.share()
+                            let w_mirror = mirror_sink.share()
+                            run_http_worker(
+                                move w_rx,
+                                move w_state,
+                                move w_cache,
+                                move w_repl,
+                                move w_mirror,
+                                web_dir.clone(),
+                                resolved_cinema.clone(),
+                                data_dir.clone(),
+                                state_path.clone(),
+                            )
+                        }
+                        workers.push_linear(move t)
                     }
-                    match conn_sink.send(move conn) {
-                        .Ok(()) => {},
-                        .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
-                        .Err(.Closed { item }) => {
-                            std.sys.Net.close_quiet(move item)
+
+                    loop (accepted: u64 = 1) {
+                        if accepted == 0 {
                             break
-                        },
+                        }
+                        let conn = std.sys.Net.accept(listener) catch {
+                            std.sys.IoError { .. } => continue(accepted + 1)
+                        }
+                        match conn_sink.send(move conn) {
+                            .Ok(()) => {},
+                            .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                            .Err(.Closed { item }) => {
+                                std.sys.Net.close_quiet(move item)
+                                break
+                            },
+                        }
+                        continue(accepted + 1)
                     }
-                    continue(accepted + 1)
-                }
 
-                std.sync.Sink.close(conn_sink)
-                std.sync.Sink.close(repl_sink)
-                workers.drain_with { move t =>
-                    std.tasks.Task.join_ok(move t)
+                    std.sync.Sink.close(conn_sink)
+                    std.sync.Sink.close(repl_sink)
+                    std.sync.Sink.close(mirror_sink)
+                    workers.drain_with { move t =>
+                        std.tasks.Task.join_ok(move t)
+                    }
+                    std.tasks.Task.join_ok(move repl_task)
+                    std.tasks.Task.join_ok(move mirror_task)
+                    std.tasks.Task.join_ok(move rust_refresh_task)
                 }
-                std.tasks.Task.join_ok(move repl_task)
             }
         }
     }
 
     std.sync.Sink.release(move conn_sink)
     std.sync.Sink.release(move repl_sink)
+    std.sync.Sink.release(move mirror_sink)
     std.sync.Channel.close_drain(move conn_ch) { move fd => std.sys.Net.close_quiet(move fd) }
     std.sync.Channel.release(move repl_ch)
+    std.sync.Channel.release(move mirror_ch)
     std.sync.Shared.release_mutex(move shared_state)
+    std.sync.Shared.release_mutex(move rust_cache)
     std.sys.Net.close_quiet(move listener)
     0
 }

@@ -1,0 +1,286 @@
+namespace trana
+
+test "v22_public_feed_sanitized_zero_grants_and_excludes_private_org" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    // Inject private org room, private org message, private DM room, private media, private proposal, private listing
+    let priv_room = create_room(mut ns.core, .Some(root.clone()), "Secret Org Ops", "org-internal", RoomKind.GroupChat, "Private org ops", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), priv_room.room_id.clone(), "org-internal", "TOP_SECRET_ORG_PAYLOAD_9911", "", "", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let dm_room = create_room(mut ns.core, .Some(root.clone()), "Private DM", "global", RoomKind.DirectMessage, "1-on-1 DM", now + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), dm_room.room_id.clone(), "global", "SECRET_DM_PAYLOAD_7744", "", "", now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = publish_media(mut ns.core, .Some(root.clone()), MediaKind.ShortClip, "PRIVATE_ORG_VIDEO_8822", "internal only", "private-team", 30, "", ["internal"], now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = create_proposal(
+        ns.core,
+        mut ns.governance,
+        .Some(root.clone()),
+        "SECRET_ORG_PROPOSAL_5566",
+        "Private board vote",
+        "board",
+        "org-ce-net",
+        "room:board",
+        "cid:board-1",
+        VotingMode.OnePersonOneVote,
+        ["Yes", "No"],
+        0,
+        0,
+        .None,
+        now + 86400,
+        now + 6,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = create_listing(
+        ns.core,
+        mut ns.marketplace,
+        .Some(root.clone()),
+        ListingKind.Bounty,
+        "PRIVATE_MARKET_LISTING_3344",
+        "Internal hardware contract",
+        "room:board",
+        "post-priv",
+        "cid:priv-1",
+        "private-ops",
+        99000,
+        "USD",
+        true,
+        500,
+        now + 7,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // 1. Unauthenticated GET /api/public/feed returns 200 OK with public data and ZERO leaks
+    let resp = dispatch_http_for_test(mut ns, "GET /api/public/feed HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 10)
+    assert(resp.contains("200 OK"))
+    assert(resp.contains("\"public_mode\":true"))
+    assert(resp.contains("\"public_enabled\":true"))
+    assert(resp.contains("learn-biz-01"))
+    assert(resp.contains("cinema-07"))
+    assert(resp.contains("room:global"))
+    assert(resp.contains("ce-net-main"))
+
+    // Strict zero-leak assertions: ZERO grants, ZERO revoked_grant_ids, ZERO starter_grant_id, ZERO private/org items
+    assert(!resp.contains("\"grants\""))
+    assert(!resp.contains("\"revoked_grant_ids\""))
+    assert(!resp.contains("\"starter_grant_id\""))
+    assert(!resp.contains("g-root-cenet"))
+    assert(!resp.contains("g-public-onboarding"))
+    assert(!resp.contains("g-foreman-feed-reader"))
+    assert(!resp.contains("everyone_grants"))
+    assert(!resp.contains("TOP_SECRET_ORG_PAYLOAD_9911"))
+    assert(!resp.contains("SECRET_DM_PAYLOAD_7744"))
+    assert(!resp.contains("PRIVATE_ORG_VIDEO_8822"))
+    assert(!resp.contains("SECRET_ORG_PROPOSAL_5566"))
+    assert(!resp.contains("PRIVATE_MARKET_LISTING_3344"))
+    assert(!resp.contains("org-internal"))
+
+    // 2. Engaging trana.public:off kill switch empties public feed fail-closed
+    let off_res = try set_public_switch(mut ns.public_gate, .Some(root), false, "kill switch test", now + 11)
+    assert(off_res.is_ok())
+    let resp_off = dispatch_http_for_test(mut ns, "GET /api/public/feed HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 12)
+    assert(resp_off.contains("200 OK"))
+    assert(resp_off.contains("\"public_enabled\":false"))
+    assert(!resp_off.contains("learn-biz-01"))
+    assert(!resp_off.contains("room:global"))
+}
+
+test "v22_voice_cid_mime_base64_and_path_traversal_fail_closed" {
+    // 1. Audio MIME normalization & allowlist
+    assert(normalize_audio_mime("audio/webm;codecs=opus") == .Some("audio/webm"))
+    assert(normalize_audio_mime("AUDIO/MP4; codecs=mp4a.40.2") == .Some("audio/mp4"))
+    assert(normalize_audio_mime("audio/x-m4a") == .Some("audio/mp4"))
+    assert(normalize_audio_mime("audio/ogg") == .Some("audio/ogg"))
+    assert(normalize_audio_mime("audio/wav") == .Some("audio/wav"))
+    assert(normalize_audio_mime("audio/mpeg") == .Some("audio/mpeg"))
+    assert(normalize_audio_mime("text/html") == .None)
+    assert(normalize_audio_mime("application/javascript") == .None)
+
+    // 2. Deterministic domain-separated BLAKE3 voice CID
+    let payload_a = std.bytes.of_str("OggS-fake-voice-audio-bytes-0123456789")
+    let payload_b = std.bytes.of_str("OggS-fake-voice-audio-bytes-012345678X")
+    let cid1 = compute_voice_cid("audio/ogg", payload_a.view_of())
+    let cid2 = compute_voice_cid("audio/ogg", payload_a.view_of())
+    let cid3 = compute_voice_cid("audio/ogg", payload_b.view_of())
+    assert(cid1 == cid2)
+    assert(cid1 != cid3)
+    assert(cid1.starts_with("cid:voice-"))
+    assert(cid1.len() == 74)
+    let parsed = parse_safe_voice_id(cid1.clone())
+    assert(parsed.is_ok())
+
+    // 3. Base64 decoding (standard + data URL prefix) & Swedish UTF-8 filename safety
+    let decoded = decode_voice_base64("data:audio/webm;base64,SGVsbG8gVm9pY2Uh") catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let decoded_str = std.text.from_utf8(decoded) catch { _ => "" }
+    assert(decoded_str == "Hello Voice!")
+    let fname = sanitize_utf8_filename("röstmeddelande_åäö.webm")
+    assert(fname == "röstmeddelande_åäö.webm")
+    let dirty_name = sanitize_utf8_filename("../../evil/path.webm")
+    assert(!dirty_name.contains("/"))
+
+    // 4. Fail-closed path traversal denial on /api/voice/...
+    assert(parse_safe_voice_id("../../etc/passwd") == .Err("PathTraversalDenied"))
+    assert(parse_safe_voice_id("cid:voice-%2e%2e") == .Err("PathTraversalDenied"))
+    assert(parse_safe_voice_id("voice-..\\secret") == .Err("PathTraversalDenied"))
+    assert(parse_safe_voice_id("not-a-valid-cid") == .Err("InvalidVoiceCid"))
+
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let trav = dispatch_http_for_test(mut ns, "GET /api/voice/../../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 1)
+    assert(trav.contains("403 Forbidden"))
+    assert(trav.contains("PathTraversalDenied"))
+    let enc_trav = dispatch_http_for_test(mut ns, "GET /api/voice/%2e%2e/secret HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 2)
+    assert(enc_trav.contains("403 Forbidden"))
+    assert(enc_trav.contains("PathTraversalDenied"))
+}
+
+test "v22_voice_range_206_head_and_cached_rust_cells_pure_vm" {
+    let audio = std.bytes.of_str("RIFF0123456789ABCDEF-VOICE-PAYLOAD-XYZ")
+    let total = audio.len()
+
+    // HEAD returns 200 OK with exact Content-Length & Accept-Ranges: bytes and empty body
+    let head_resp = build_voice_range_http_response("audio/wav", audio.view_of(), "", true)
+    let head_str = head_resp.to_str() catch { _ => "" }
+    assert(head_str.contains("HTTP/1.1 200 OK"))
+    assert(head_str.contains("Content-Type: audio/wav"))
+    assert(head_str.contains("Content-Length: $total"))
+    assert(head_str.contains("Accept-Ranges: bytes"))
+    assert(head_str.ends_with("\r\n\r\n"))
+
+    // GET full returns 200 OK + exact payload
+    let full_resp = build_voice_range_http_response("audio/wav", audio.view_of(), "", false)
+    let full_str = full_resp.to_str() catch { _ => "" }
+    assert(full_str.contains("HTTP/1.1 200 OK"))
+    assert(full_str.contains("RIFF0123456789ABCDEF-VOICE-PAYLOAD-XYZ"))
+
+    // GET Range bytes=0-1 (iOS Safari AVFoundation probe) returns 206 Partial Content
+    let ios_probe = build_voice_range_http_response("audio/wav", audio.view_of(), "bytes=0-1", false)
+    let ios_str = ios_probe.to_str() catch { _ => "" }
+    assert(ios_str.contains("206 Partial Content"))
+    assert(ios_str.contains("Content-Range: bytes 0-1/$total"))
+    assert(ios_str.contains("Content-Length: 2"))
+    assert(ios_str.ends_with("\r\n\r\nRI"))
+
+    // GET Range bytes=4-13 returns exact 10-byte slice
+    let mid_range = build_voice_range_http_response("audio/wav", audio.view_of(), "bytes=4-13", false)
+    let mid_str = mid_range.to_str() catch { _ => "" }
+    assert(mid_str.contains("206 Partial Content"))
+    assert(mid_str.contains("Content-Range: bytes 4-13/$total"))
+    assert(mid_str.ends_with("\r\n\r\n0123456789"))
+
+    // GET Suffix Range bytes=-3 returns last 3 bytes
+    let suf_range = build_voice_range_http_response("audio/wav", audio.view_of(), "bytes=-3", false)
+    let suf_str = suf_range.to_str() catch { _ => "" }
+    assert(suf_str.contains("206 Partial Content"))
+    assert(suf_str.ends_with("\r\n\r\nXYZ"))
+
+    // GET open-ended Range bytes=35- returns final 3 bytes
+    let open_range = build_voice_range_http_response("audio/wav", audio.view_of(), "bytes=35-", false)
+    let open_str = open_range.to_str() catch { _ => "" }
+    assert(open_str.contains("206 Partial Content"))
+    assert(open_str.ends_with("\r\n\r\nXYZ"))
+
+    // Out-of-bounds range returns 416 Range Not Satisfiable
+    let oob_range = build_voice_range_http_response("audio/wav", audio.view_of(), "bytes=99999-", false)
+    let oob_str = oob_range.to_str() catch { _ => "" }
+    assert(oob_str.contains("416 Range Not Satisfiable"))
+
+    // Initial /api/rust-cells warm cache JSON is valid, non-empty, and includes all 5 bridged cells
+    let warm = initial_rust_cells_json()
+    assert(warm.contains("\"ok\":true"))
+    assert(warm.contains("\"cached\":true"))
+    assert(warm.contains("foreman.feed"))
+    assert(warm.contains("trana.feed"))
+    assert(warm.contains("thread.live"))
+}
+
+test "v22_voice_capability_gate_and_guaranteed_idempotent_delivery" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+
+    // 1. Voice upload auth fails closed without grant or with read-only onboarding grant
+    let anon_voice = try authorize_voice_upload(ns.core, .None, "global", now + 1)
+    assert(anon_voice.is_err())
+    let ro_grant = find_grant_by_id(ns.core, "g-public-onboarding")
+    let ro_voice = try authorize_voice_upload(ns.core, ro_grant, "global", now + 2)
+    assert(ro_voice.is_err())
+
+    // Root grant succeeds for voice upload
+    let root_g = find_grant_by_id(ns.core, "g-root-cenet")
+    let ok_voice = try authorize_voice_upload(ns.core, root_g, "global", now + 3)
+    assert(ok_voice.is_ok())
+
+    // 2. POST /api/messages with voice_cid + client_msg_id (even empty text!) returns guaranteed delivery receipt
+    let voice_cid = compute_voice_cid("audio/webm", std.bytes.of_str("webm-audio-data").view_of())
+    let msg_count_before = ns.core.messages.len()
+    let body = "{\"grant_id\":\"g-root-cenet\",\"room_id\":\"room:global\",\"space\":\"global\",\"text\":\"\",\"reply_to\":\"\",\"media_cid\":\"\",\"voice_cid\":\"$voice_cid\",\"client_msg_id\":\"cmsg-retry-42\"}"
+    let r1 = dispatch_http_for_test(mut ns, "POST /api/messages HTTP/1.1\r\nHost: localhost\r\n\r\n$body", now + 4)
+    assert(r1.contains("200 OK"))
+    assert(r1.contains("\"ok\":true"))
+    assert(r1.contains("\"persisted\":true"))
+    assert(r1.contains("\"deduplicated\":false"))
+    assert(r1.contains("\"voice_cid\":\"$voice_cid\""))
+    assert(r1.contains("\"client_msg_id\":\"cmsg-retry-42\""))
+    assert(r1.contains("\"gossip_seq\":"))
+    assert(ns.core.messages.len() == msg_count_before + 1)
+    let first_msg_id = ns.core.messages[ns.core.messages.len() - 1].msg_id.clone()
+    let gossip_after_first = ns.gossip.head_cursor
+
+    // 3. Retrying exact same client_msg_id returns exact same msg_id with deduplicated:true and ZERO duplicate rows!
+    let r2 = dispatch_http_for_test(mut ns, "POST /api/messages HTTP/1.1\r\nHost: localhost\r\n\r\n$body", now + 5)
+    assert(r2.contains("200 OK"))
+    assert(r2.contains("\"deduplicated\":true"))
+    assert(r2.contains("\"persisted\":true"))
+    assert(r2.contains("\"msg_id\":\"$first_msg_id\""))
+    assert(ns.core.messages.len() == msg_count_before + 1)
+    assert(ns.gossip.head_cursor == gossip_after_first)
+
+    // 4. Backward compatibility: legacy Message JSON without voice_cid/client_msg_id decodes cleanly
+    let legacy_msg_json = "{\"msg_id\":\"msg-old\",\"room_id\":\"room:global\",\"space\":\"global\",\"network\":\"ce-net-main\",\"author\":\"acct:leif\",\"text\":\"legacy\",\"reply_to\":\"\",\"media_cid\":\"\",\"created_at_s\":1798502400}"
+    let decoded_legacy = std.json.decode<Message>(legacy_msg_json) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(decoded_legacy.msg_id == "msg-old")
+    assert(decoded_legacy.voice_cid == "")
+    assert(decoded_legacy.client_msg_id == "")
+}
