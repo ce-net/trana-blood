@@ -1,8 +1,8 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@2.4.0",
+  "id": "cell:trana@2.4.1",
   "name": "trana",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "license": "MIT OR Apache-2.0",
   "open_source": true,
   "forkable": true,

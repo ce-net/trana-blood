@@ -253,3 +253,285 @@ p { margin: 8px 0 0; }
   .bottom-nav { display: flex; }
   .hero, .dream-grid, .two-col, .chat-layout { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   TRANA · TWINTON OBSERVATORY — Precision Surface Upgrade (gpt-6.3-astra)
+   Dark / Light · iPad / Phone / Desktop
+   ========================================================================== */
+
+/* 01 · Optical materials */
+:root {
+  --obs-glass: rgba(13, 15, 13, 0.88);
+  --obs-edge: rgba(238, 240, 236, 0.065);
+  --obs-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  --obs-lift: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --obs-dialog: 0 24px 72px rgba(0, 0, 0, 0.52);
+  --obs-accent-ink: var(--amber);
+  --obs-receipt-ink: var(--live);
+  --obs-focus: var(--amber);
+  --obs-ease: 140ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+:root[data-theme="light"] {
+  --obs-glass: rgba(251, 251, 248, 0.92);
+  --obs-edge: rgba(255, 255, 255, 0.92);
+  --obs-shadow: 0 3px 12px rgba(18, 20, 18, 0.045);
+  --obs-lift: 0 8px 24px rgba(18, 20, 18, 0.09);
+  --obs-dialog: 0 24px 72px rgba(18, 20, 18, 0.18);
+  --obs-accent-ink: #8b5200;
+  --obs-receipt-ink: #316517;
+  --obs-focus: #a36100;
+}
+
+/* 02 · Navigation glass and identity telemetry */
+.topbar,
+.bottom-nav {
+  background: var(--surface);
+  border-color: var(--line-2);
+}
+
+@supports ((backdrop-filter: blur(14px)) or (-webkit-backdrop-filter: blur(14px))) {
+  .topbar,
+  .bottom-nav {
+    background: var(--obs-glass);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+}
+
+.topbar {
+  box-shadow: inset 0 1px var(--obs-edge), var(--obs-shadow);
+}
+
+.nav-btn,
+.bnav-btn,
+.room-btn,
+.btn {
+  transition: background-color var(--obs-ease),
+              border-color var(--obs-ease),
+              color var(--obs-ease),
+              box-shadow var(--obs-ease);
+}
+
+.nav-btn.active {
+  color: var(--obs-accent-ink);
+  box-shadow: inset 0 -1px var(--amber), 0 0 10px var(--amber-soft);
+}
+
+.identity-bar {
+  color: var(--ink-2);
+  box-shadow: inset 0 1px var(--obs-edge);
+}
+
+.identity-bar .id-left > .muted {
+  font-size: 11px;
+  letter-spacing: 0.075em;
+}
+
+#active-account-label {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+#active-grant-badge { background: var(--surface); }
+#stat-summary { color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* Stable measurements, counters, timestamps and scientific notation */
+.identity-bar, .builder-xp-bar, .tlab-xp-main,
+#hud-xp, #hud-streak, .card-meta, .short-footer,
+.cinema-badge, .cinema-xp-pill, .msg-head, .msg-foot,
+.voice-status, #voice-rec-timer, .receipt-badge,
+.tlab-science-shell .slab-metric-v,
+.tlab-science-shell .slab-slider-readout,
+.tlab-science-shell .slab-stepper-val,
+.tlab-science-shell .slab-coef-num,
+.tlab-science-shell .slab-eq-chip,
+.tlab-science-shell .slab-eq-formula {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 03 · Architectural surfaces and hardware-keyboard navigation */
+.hero,
+.card,
+.short-card {
+  box-shadow: inset 0 1px var(--obs-edge), var(--obs-shadow);
+  transition: border-color var(--obs-ease), box-shadow var(--obs-ease);
+}
+
+.hero-card,
+.chat-layout > .panel {
+  box-shadow: inset 0 1px var(--obs-edge);
+}
+
+.hero:focus-within,
+.card:focus-within,
+.short-card:focus-within {
+  border-color: var(--line-2);
+  box-shadow: inset 0 1px var(--obs-edge), var(--obs-lift);
+}
+
+:is(button, a[href], input, textarea, select, audio, [tabindex]):focus-visible,
+.input:focus-visible {
+  outline: 2px solid var(--obs-focus);
+  outline-offset: 3px;
+}
+
+.desk-nav .nav-btn:focus-visible,
+.bottom-nav .bnav-btn:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hero:hover,
+  .card:hover,
+  .short-card:hover {
+    border-color: var(--line-2);
+    box-shadow: inset 0 1px var(--obs-edge), var(--obs-lift);
+  }
+}
+
+/* 04 · Cinema optics — preserve the existing 16:9 geometry */
+.cinema-thumb-wrap {
+  isolation: isolate;
+  background: #070807;
+}
+
+.cinema-thumb-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg,
+    rgba(7, 8, 7, 0.62) 0%, rgba(7, 8, 7, 0.16) 32%,
+    transparent 58%, rgba(7, 8, 7, 0.12) 100%);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.cinema-badge {
+  z-index: 2;
+  color: #f5a524;
+  background: rgba(7, 8, 7, 0.96);
+  border-color: rgba(245, 165, 36, 0.65);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+  pointer-events: none;
+}
+
+.short-stage { box-shadow: inset 0 1px var(--obs-edge); }
+.short-footer { background: var(--surface); }
+
+#cinema-poster-shelf .cinema-poster-card:hover,
+#cinema-poster-shelf .cinema-poster-card:hover .cinema-play-pill,
+#cinema-poster-shelf .cinema-poster-card:hover .cinema-poster-media img {
+  transform: none;
+}
+
+#cinema-poster-shelf .cinema-poster-card:hover {
+  box-shadow: inset 0 1px var(--obs-edge), var(--obs-lift);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .cinema-thumb-wrap > .cinema-thumb,
+  #cinema-poster-shelf .cinema-poster-media img {
+    transition: transform 280ms cubic-bezier(0.2, 0, 0.2, 1);
+  }
+
+  .cinema-thumb-wrap:hover > .cinema-thumb,
+  #cinema-poster-shelf .cinema-poster-card:hover .cinema-poster-media img {
+    transform: scale(1.025);
+  }
+}
+
+.btn[data-launch-cinema]:active,
+.short-footer .btn:active,
+#cinema-poster-shelf .cinema-poster-card:active .cinema-play-pill {
+  filter: brightness(0.9);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22);
+}
+
+/* 05 · Communications and mobile navigation */
+.chat-layout > *,
+.chat-main,
+.voice-msg-wrap { min-width: 0; }
+
+.message-list {
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+.msg {
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 1px var(--obs-edge);
+  transition: border-color var(--obs-ease);
+}
+
+.msg-head { font-weight: 550; letter-spacing: 0.015em; }
+.msg-foot { color: var(--ink-2); flex-wrap: wrap; }
+
+.receipt-badge {
+  color: var(--obs-receipt-ink);
+  border-color: var(--live);
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.voice-player {
+  display: block;
+  min-width: 0;
+  color-scheme: dark;
+  accent-color: var(--amber);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+
+:root[data-theme="light"] .voice-player { color-scheme: light; }
+.chat-composer .input { min-width: 0; }
+
+.bottom-nav {
+  box-shadow: inset 0 1px var(--obs-edge), 0 -6px 20px rgba(0, 0, 0, 0.08);
+}
+
+.bnav-btn.active {
+  color: var(--obs-accent-ink);
+  box-shadow: inset 0 2px var(--amber);
+}
+
+.bnav-btn:active,
+.room-btn:active { background-color: var(--amber-soft); }
+
+/* 06 · Kindly, dialogs and transient feedback */
+.kindly-output {
+  color: var(--ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 1px var(--obs-edge);
+}
+
+.modal-card {
+  box-shadow: inset 0 1px var(--obs-edge), var(--obs-dialog);
+}
+
+.toast {
+  color: #090a09;
+  background: #f5a524;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.3), var(--obs-lift);
+  right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .toast { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero, .card, .short-card, .msg, .btn, .room-btn, .nav-btn, .bnav-btn,
+  .cinema-thumb-wrap > .cinema-thumb,
+  #cinema-poster-shelf .cinema-poster-card,
+  #cinema-poster-shelf .cinema-poster-media img,
+  #cinema-poster-shelf .cinema-play-pill { transition: none; }
+
+  .voice-btn.recording { animation: none; }
+}

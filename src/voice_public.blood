@@ -247,7 +247,7 @@ priv fn vp_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -831,7 +831,7 @@ pub fn serve_voice_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=86400, immutable\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=86400, immutable\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1036,7 +1036,9 @@ pub fn initial_rust_cells_json() -> str {
 }
 
 pub fn probe_rust_cells_cached_json(now_s: u64) -> str needs { std.sys.Process } {
-    let per_call_ns: u64 = 1200000000
+    // Runs strictly in the background refresher thread (never blocks HTTP workers).
+    // 6s per-call cap prevents false "offline" flaps on loaded 4-core hubs while remaining bounded.
+    let per_call_ns: u64 = 6000000000
     let ff_probe = run_ce_cell_bounded("foreman.feed", "Feed", "{\"limit\":1}", per_call_ns)
     let feed_h = run_ce_cell_bounded("trana.feed", "HealthOp", "null", per_call_ns)
     let vote_h = run_ce_cell_bounded("trana.vote", "HealthOp", "null", per_call_ns)

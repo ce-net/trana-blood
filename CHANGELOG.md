@@ -2,6 +2,29 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.4.1] - 2026-12-29
+### Added & Fixed
+- **Twinton Observatory Precision Surface Upgrade (`web/styles.css`, designed with `gpt-6.3-astra`):**
+  - Added 14px glassmorphic navigation blur (`@supports`), subtle specular top edges, theme-calibrated shadows, WCAG AA light-mode amber/sage ink tokens, `tabular-nums` across telemetry/XP/science readouts, hardware-keyboard `:focus-visible` amber rings, cinema dark-scrim vignette + hover-pointer-only `1.025x` zoom (stationery badges), crisp `.voice-player` theming, safe-area-aware `.toast`, and `prefers-reduced-motion` parity.
+- **5/5 Preserved Rust Cells Live — Fixed `/api/rust-cells` Background Probe Timeout (`src/voice_public.blood`):**
+  - Raised non-blocking background refresher per-cell timeout from `1.2s` to `6.0s` (`per_call_ns: 6000000000`), eliminating false `offline` flaps on `trana.feed`, `trana.vote`, and `thread.live` under host load.
+  - Updated HTTP response headers to `X-Trana-Engine: blood-0.0.26` and `X-Trana-Version: 2.4.1`.
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood test --engine vm` (`leif-desk`): **`59/59 passed, 0 failed, 0 skipped, 0 refused`**.
+- Native binary SHA-256 (`bin/trana-blood-core.v2.4.1`, Linux x86_64 built with `blood 0.0.26 --release --opt 3 --lto full`, deployed identically on `debian` & `leif-desk`): `6391fed506ffab3395eac029c98542d4c8d7e837dabb7b4b49a9fe5bb5b0dbda`.
+- Live atomic rollback drill on `debian`: `v2.4.1` (84 msgs) -> `v2.4.0.bak` (84 msgs) -> `v2.4.1` (84 msgs, `active`).
+- Live `/api/rust-cells`: **`5/5` live** (`foreman.feed`, `trana.feed`, `trana.vote`, `trana.space`, `thread.live`).
+- `trana-soak-watch`: **`HEALTHY`**, `failed_checks: []`, `debian=2.4.1`, `leif-desk=2.4.1`, `local_health_ms=3.18ms`, `burst_5x_max_ms=4.49ms`, `7.2 MB` RSS, `gossip_lag=0`, `thread_live_ok=true`, zero Rust-cell warnings.
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.4.0.bak` (`ae915dd18e98ac709c01b11d5cebbd97587e861bebb1cecb30ebde0f12ad56cd`, preserved on both `debian` and `leif-desk`).
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.4.0.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.4.0] - 2026-12-29
 ### Added & Upgraded
 - **Live `Qwen4-35B-A3B` Educational AI Tutor Through Our `ce-net` API (`src/ai_tutor.blood`, `src/ai_tutor_tests.blood`, `src/server.blood`):**

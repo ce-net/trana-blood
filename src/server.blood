@@ -1006,7 +1006,7 @@ priv fn ensure_science_cinema_dubs(mut cat: DubCatalogState, st: TranaState, now
 /// Idempotently upgrade any node state to v2.4.0: adds 4 Real Physics & Chemistry Labs,
 /// 6 bilingual (SV + EN) 3D Cinema episodes (13..18), 4 Science Quests, and full SV/EN dub catalog.
 pub fn ensure_v24_state(mut ns: TranaNodeState, now_s: u64) {
-    ns.core.version = "2.4.0"
+    ns.core.version = "2.4.1"
     upgrade_content_engine_v24(mut ns.content_engine, ns.core.network_id.clone(), now_s)
     if ns.dub_catalog.manifests.is_empty() {
         ns.dub_catalog = seed_dub_catalog(now_s)
@@ -1389,7 +1389,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1514,7 +1514,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.4.1\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -3409,7 +3409,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.4.0 concurrent (16 workers + Qwen4-35B tutor + real physics/chem labs + 12 SV/EN 3D cinema + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.4.1 concurrent (16 workers + Qwen4-35B tutor + real physics/chem labs + 12 SV/EN 3D cinema + Astra Observatory UI + 5/5 rust-cells) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)
