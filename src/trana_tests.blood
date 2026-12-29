@@ -221,3 +221,155 @@ test "all_networks_combine_over_cenet_federation" {
     }
     assert(merged2.imported_learn == 0)
 }
+
+test "v21_cinema_path_traversal_refused_and_mime_types" {
+    assert(is_safe_rel_path("07/07.jpg"))
+    assert(is_safe_rel_path("07/Live.html"))
+    assert(is_safe_rel_path("Studio/Factory.js"))
+    assert(is_safe_rel_path("night-shift/dock-v2.jpg"))
+
+    assert(!is_safe_rel_path(""))
+    assert(!is_safe_rel_path("../etc/passwd"))
+    assert(!is_safe_rel_path("07/../../etc/passwd"))
+    assert(!is_safe_rel_path("/etc/passwd"))
+    assert(!is_safe_rel_path("07/"))
+    assert(!is_safe_rel_path("07/%2e%2e/secret"))
+    assert(!is_safe_rel_path("07\\..\\secret"))
+    assert(!is_safe_rel_path("07//07.jpg"))
+    assert(!is_safe_rel_path("./07/07.jpg"))
+
+    assert(mime_type_for_path("Live.html") == "text/html; charset=utf-8")
+    assert(mime_type_for_path("film.js") == "application/javascript; charset=utf-8")
+    assert(mime_type_for_path("styles.css") == "text/css; charset=utf-8")
+    assert(mime_type_for_path("videos.json") == "application/json; charset=utf-8")
+    assert(mime_type_for_path("07.jpg") == "image/jpeg")
+    assert(mime_type_for_path("poster.JPEG") == "image/jpeg")
+    assert(mime_type_for_path("icon.png") == "image/png")
+    assert(mime_type_for_path("logo.svg") == "image/svg+xml")
+    assert(mime_type_for_path("mix.m4a") == "audio/mp4")
+    assert(mime_type_for_path("clip.mp4") == "video/mp4")
+    assert(mime_type_for_path("core.wasm") == "application/wasm")
+}
+
+test "v21_http_routes_public_pow_moderation_marketplace_gossip_and_deny" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+
+    // 1. Default-deny /api/verify-deny without grant returns 403 MissingGrant
+    let deny_resp = dispatch_http_for_test(mut ns, "GET /api/verify-deny HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 1)
+    assert(deny_resp.contains("403 Forbidden"))
+    assert(deny_resp.contains("MissingGrant"))
+
+    // 2. Cinema path traversal fails closed with 403 PathTraversalDenied
+    let trav_resp = dispatch_http_for_test(mut ns, "GET /cinema/../../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 2)
+    assert(trav_resp.contains("403 Forbidden"))
+    assert(trav_resp.contains("PathTraversalDenied"))
+
+    // 3. GET /api/public/status reports open public gate & closed private org space
+    let pub_resp = dispatch_http_for_test(mut ns, "GET /api/public/status HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 3)
+    assert(pub_resp.contains("200 OK"))
+    assert(pub_resp.contains("\"public_enabled\":true"))
+    assert(pub_resp.contains("\"private_org_open\":false"))
+
+    // 4. Browser Ed25519 + PoW registration via /api/pow/challenge + /api/pow/register
+    let ch = issue_pow_challenge(mut ns.public_gate, "127.0.0.1", 8, now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let pk = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let sol_opt = solve_pow_challenge(ch, pk, 200000)
+    let .Some(sol) = sol_opt else {
+        assert(false)
+        return
+    }
+    let reg_body = std.json.encode(PowRegisterReq {
+        handle: "powbuilder",
+        pubkey_ed25519: pk,
+        client_addr: "127.0.0.1",
+        solution: move sol,
+    })
+    let reg_req = "POST /api/pow/register HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${reg_body.len()}\r\n\r\n$reg_body"
+    let reg_resp = dispatch_http_for_test(mut ns, reg_req, now + 5)
+    assert(reg_resp.contains("200 OK"))
+    assert(reg_resp.contains("\"id:pub:powbuilder\""))
+    assert(reg_resp.contains("\"starter_grant\""))
+
+    // 5. 3-flag community auto-hide via /api/moderation/flag + PublicTombstone via /api/moderation/remove
+    let flag1_body = "{\"grant_id\":\"g-root-cenet\",\"flagger_identity_id\":\"id:pub:leif\",\"content_id\":\"msg-spam-1\",\"reason\":\"spam\"}"
+    let flag2_body = "{\"grant_id\":\"g-root-cenet\",\"flagger_identity_id\":\"id:pub:kindly\",\"content_id\":\"msg-spam-1\",\"reason\":\"spam\"}"
+    let flag3_body = "{\"grant_id\":\"g-root-cenet\",\"flagger_identity_id\":\"id:pub:mentor-aria\",\"content_id\":\"msg-spam-1\",\"reason\":\"spam\"}"
+    let r1 = dispatch_http_for_test(mut ns, "POST /api/moderation/flag HTTP/1.1\r\nHost: localhost\r\n\r\n$flag1_body", now + 6)
+    assert(r1.contains("200 OK"))
+    assert(r1.contains("\"auto_hidden\":false"))
+    let r2 = dispatch_http_for_test(mut ns, "POST /api/moderation/flag HTTP/1.1\r\nHost: localhost\r\n\r\n$flag2_body", now + 7)
+    assert(r2.contains("200 OK"))
+    let r3 = dispatch_http_for_test(mut ns, "POST /api/moderation/flag HTTP/1.1\r\nHost: localhost\r\n\r\n$flag3_body", now + 8)
+    assert(r3.contains("200 OK"))
+    assert(r3.contains("\"auto_hidden\":true"))
+
+    let rem_body = "{\"grant_id\":\"g-root-cenet\",\"content_id\":\"msg-spam-1\",\"reason\":\"confirmed spam\"}"
+    let rrem = dispatch_http_for_test(mut ns, "POST /api/moderation/remove HTTP/1.1\r\nHost: localhost\r\n\r\n$rem_body", now + 9)
+    assert(rrem.contains("200 OK"))
+    assert(rrem.contains("\"tombstone_id\""))
+
+    // 6. Marketplace bid -> fund escrow -> deliver -> release without passkey MUST fail 403 PasskeySignatureRequired
+    let lid = ns.marketplace.listings[0].listing_id.clone()
+    let bid_body = "{\"grant_id\":\"g-root-cenet\",\"listing_id\":\"$lid\",\"price_cents\":24000,\"turnaround_hours\":24,\"capability_proof\":\"ce:factory:cnc:ok\",\"notes\":\"fast CNC\"}"
+    let rbid = dispatch_http_for_test(mut ns, "POST /api/marketplace/bid HTTP/1.1\r\nHost: localhost\r\n\r\n$bid_body", now + 10)
+    assert(rbid.contains("200 OK"))
+    assert(rbid.contains("\"bid_id\""))
+    let bid_id = ns.marketplace.bids[0].bid_id.clone()
+
+    let fund_body = "{\"grant_id\":\"g-root-cenet\",\"listing_id\":\"$lid\",\"bid_id\":\"$bid_id\",\"provider_account\":\"\",\"amount_cents\":25000}"
+    let rfund = dispatch_http_for_test(mut ns, "POST /api/marketplace/escrow/fund HTTP/1.1\r\nHost: localhost\r\n\r\n$fund_body", now + 11)
+    assert(rfund.contains("200 OK"))
+    let esc_id = ns.marketplace.escrows[0].escrow_id.clone()
+
+    let deliv_body = "{\"grant_id\":\"g-root-cenet\",\"escrow_id\":\"$esc_id\",\"delivery_cid\":\"cid:delivery-01\",\"delivery_notes\":\"QA passed\"}"
+    let rdeliv = dispatch_http_for_test(mut ns, "POST /api/marketplace/escrow/deliver HTTP/1.1\r\nHost: localhost\r\n\r\n$deliv_body", now + 12)
+    assert(rdeliv.contains("200 OK"))
+
+    let rel_body = "{\"grant_id\":\"g-root-cenet\",\"escrow_id\":\"$esc_id\",\"owner_passkey_signed\":false,\"owner_passkey_id\":\"\"}"
+    let rrel = dispatch_http_for_test(mut ns, "POST /api/marketplace/escrow/release HTTP/1.1\r\nHost: localhost\r\n\r\n$rel_body", now + 13)
+    assert(rrel.contains("403 Forbidden"))
+    assert(rrel.contains("PasskeySignatureRequired"))
+
+    // 7. Gossip apply via /api/gossip/apply
+    let peer_log = new_gossip_log("peer-ops1", "ce-net-main")
+    let _ = append_gossip_event(mut peer_log, GossipEventKind.MessagePosted, "global", "cid:peer-ev-1", "{\"hello\":1}", now + 14) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let delta = pull_since_cursor(peer_log, 0, 10)
+    let gossip_body = std.json.encode(ApplyGossipApiReq { grant_id: "g-root-cenet", delta: move delta })
+    let rgossip = dispatch_http_for_test(mut ns, "POST /api/gossip/apply HTTP/1.1\r\nHost: localhost\r\n\r\n$gossip_body", now + 15)
+    assert(rgossip.contains("200 OK"))
+    assert(rgossip.contains("\"applied\":1"))
+}
+
+test "v21_governance_voting_and_live_tally_digest_via_http" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    assert(ns.governance.proposals.len() >= 4)
+
+    let pid = ns.governance.proposals[0].proposal_id.clone()
+    let tally_before = dispatch_http_for_test(mut ns, "GET /api/governance/tally?proposal_id=$pid HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 1)
+    assert(tally_before.contains("200 OK"))
+    assert(tally_before.contains("\"total_ballots\":0"))
+
+    // Cast Quadratic ballot with weight 3 (cost=9 <= 16)
+    let bal_body = "{\"grant_id\":\"g-root-cenet\",\"proposal_id\":\"$pid\",\"choice\":\"Adopt Now\",\"rankings\":[],\"weight\":3,\"reasoning\":\"Unifies Blood + Rust cells\"}"
+    let bal_resp = dispatch_http_for_test(mut ns, "POST /api/governance/ballot HTTP/1.1\r\nHost: localhost\r\n\r\n$bal_body", now + 2)
+    assert(bal_resp.contains("200 OK"))
+    assert(bal_resp.contains("\"credits_spent\":9"))
+
+    let tally_after = dispatch_http_for_test(mut ns, "GET /api/governance/tally?proposal_id=$pid HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 3)
+    assert(tally_after.contains("200 OK"))
+    assert(tally_after.contains("\"total_ballots\":1"))
+    assert(tally_after.contains("\"winner\":\"Adopt Now\""))
+    assert(tally_before != tally_after)
+}

@@ -13,13 +13,13 @@
 | `trana.space` | `v1` | `0x47be7b6d0df0fe76` (`5169705130583457398`) | 3 (`debian`, `foreman-ops-1`, `leif-desk`) | Live on all 3 Linux nodes; `macbook` has no local cell binary and drifted git checkout |
 | `thread.live` | `v1` | `0xe4480ee188c652e4` (`16450073996506679556`) | 3 (`debian`, `foreman-ops-1`, `leif-desk`) | Healthy 3-node quorum across Linux fleet |
 | `state.store` | `v2` | `0x054ec037110d20c1` (`382471968695947201`) | 4 (`debian`, `foreman-ops-1`, `leif-desk`, `macbook`) | Replicated across all 4 mesh nodes |
-| `ce://trana` (`trana-blood`) | `1.0.0` | HTTP / `ce-scale` PQC (`100.98.158.89:18720`) | 1 (`debian` only) | Single-node SPOF today; expand to `foreman-ops-1` + `leif-desk` via gossip cursors |
+| `ce://trana` (`trana-blood`) | `1.0.0` | HTTP / `ce-scale` PQC (`<mesh-hub-pqc-addr>:18720`) | 1 (`debian` only) | Single-node SPOF today; expand to `foreman-ops-1` + `leif-desk` via gossip cursors |
 
 ### Host Resource & Toolchain Readiness
 
 | Node | Arch | Disk Free | Blood 0.0.23 | Role in Trana HA |
 |---|---|---|---|---|
-| `debian` | `x86_64` | 46 GB free (90% used of 456 GB) | Installed (`/home/asdfghj/.local/bin/blood`) | Primary hub + x86_64 builder + `ce://trana` origin |
+| `debian` | `x86_64` | 46 GB free (90% used of 456 GB) | Installed (`~/.local/bin/blood`) | Primary hub + x86_64 builder + `ce://trana` origin |
 | `foreman-ops-1` | `aarch64` (16c / 32 GB) | Cloud primary worker | Build with `BLOOD_CPU=generic` on linux-arm64 | Secondary HA cloud replica + heavy media/index offload |
 | `leif-desk` | `x86_64` | **2.1 GB free (95% used of 38 GB)** | **Not installed** | Tertiary HA replica — **ship prebuilt x86_64 binary from `debian`; do NOT compile locally before freeing disk** |
 | `macbook` | `arm64` | Interactive Mac | Dev / UI presentation only | Never run heavy Rust/Blood release builds here |

@@ -12,7 +12,7 @@
     <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.23</span>
+    <span class="pill pill-amber mono">blood 0.0.23 · v2.1</span>
     <span class="pill pill-green mono">100% open source</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
@@ -208,34 +208,119 @@
       </div>
 
       <div class="panel">
-        <div class="mono label">100% CAPABILITY GATE (DEFAULT DENY)</div>
-        <p class="muted sm">Every op checks an unforgeable capability grant. Test fail-closed denial or inspect active grants live:</p>
+        <div class="mono label">100% CAPABILITY GATE (DEFAULT DENY) &amp; PUBLIC KILL SWITCH</div>
+        <p class="muted sm">Every op checks an unforgeable capability grant. Verify fail-closed denial, toggle <code>trana.public:off / on</code>, and test community moderation live:</p>
         <div class="btn-row mt-sm">
-          <button id="btn-test-deny" class="btn btn-ghost">Test Default-Deny (No Grant)</button>
+          <button id="btn-test-deny" class="btn btn-ghost btn-sm">Test Default-Deny (No Grant)</button>
+          <button id="btn-public-off" class="btn btn-danger btn-sm">trana.public:off (Kill Switch)</button>
+          <button id="btn-public-on" class="btn btn-live btn-sm">trana.public:on (Restore)</button>
         </div>
+        <div id="public-status-box" class="mono code-box mt-sm">Loading public gate status...</div>
         <div id="deny-result" class="mono code-box mt-sm">Click to verify fail-closed 403 MissingGrant</div>
+
+        <div class="sub-box">
+          <div class="mono label">3-FLAG COMMUNITY AUTO-HIDE &amp; MODERATOR TOMBSTONE</div>
+          <form id="flag-form" class="form-stack">
+            <div class="field-grid-2">
+              <input id="flag-content-id" class="input" value="msg-001" placeholder="Content ID (e.g. msg-001)" required>
+              <select id="flag-flagger" class="input">
+                <option value="id:pub:leif">id:pub:leif (Established)</option>
+                <option value="id:pub:kindly">id:pub:kindly (Established)</option>
+                <option value="id:pub:mentor-aria">id:pub:mentor-aria (Established)</option>
+                <option value="SELF">Current Session Identity</option>
+              </select>
+            </div>
+            <div class="field-grid-2">
+              <input id="flag-reason" class="input" value="spam test" placeholder="Flag / removal reason" required>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-ghost btn-sm">Flag (3→Hide)</button>
+                <button type="button" id="btn-mod-remove" class="btn btn-danger btn-sm">PublicTombstone</button>
+              </div>
+            </div>
+          </form>
+          <div id="mod-result" class="mono code-box mt-sm">3 distinct Established flags auto-hide content; moderator emits permanent PublicTombstone.</div>
+        </div>
+
         <div id="grant-list" class="stack-sm mt-sm"></div>
       </div>
     </div>
 
     <div class="two-col mt">
       <div class="panel">
-        <div class="mono label">CRYPTOGRAPHIC VERIFIABLE VOTING (BLAKE3 · QUADRATIC · LIQUID · RANKED)</div>
+        <div class="mono label">CRYPTOGRAPHIC VERIFIABLE VOTING (BLAKE3 · QUADRATIC · RANKED · LIQUID · REASONS)</div>
         <div id="gov-proposals" class="stack-sm"></div>
-        <div class="btn-row mt-sm">
-          <button id="btn-verify-tally" class="btn btn-amber btn-sm">Compute Verifiable BLAKE3 Tally</button>
+
+        <div class="sub-box">
+          <div class="mono label">CAST CRYPTOGRAPHIC BALLOT</div>
+          <form id="ballot-form" class="form-stack">
+            <select id="ballot-proposal" class="input"></select>
+            <div id="ballot-choice-wrap" class="field-grid-2">
+              <select id="ballot-choice" class="input"></select>
+              <input id="ballot-weight" class="input" type="number" min="1" max="4" value="2" placeholder="Weight (Quadratic cost=w²)">
+            </div>
+            <div id="ballot-rankings-wrap" class="form-stack" hidden>
+              <div class="mono sm muted">Ranked-Choice Order (1st → 2nd → 3rd):</div>
+              <div class="field-grid-2">
+                <select id="rank-1" class="input"></select>
+                <select id="rank-2" class="input"></select>
+              </div>
+              <select id="rank-3" class="input"></select>
+            </div>
+            <textarea id="ballot-reason" class="input" rows="2" placeholder="Reasoning (required >= 20 chars for Reasons-First; optional for other modes)"></textarea>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-amber btn-sm">Cast Cryptographic Ballot</button>
+              <button type="button" id="btn-verify-tally" class="btn btn-ghost btn-sm">Recompute BLAKE3 Tally</button>
+            </div>
+          </form>
+          <div id="tally-box" class="mono code-box mt-sm">Select a proposal or cast a ballot to compute live verifiable BLAKE3 tally_digest</div>
         </div>
-        <div id="tally-box" class="mono code-box mt-sm">Click to verify cryptographic tally digest</div>
+
+        <div class="sub-box">
+          <div class="mono label">LIQUID DEMOCRACY · DELEGATE VOTE (CYCLE-CHECKED)</div>
+          <form id="delegate-form" class="form-stack">
+            <div class="field-grid-2">
+              <input id="del-target" class="input" value="acct:kindly" placeholder="Delegatee (e.g. acct:kindly)" required>
+              <input id="del-topic" class="input" value="microfactory" placeholder="Topic (e.g. microfactory or *)" required>
+            </div>
+            <button type="submit" class="btn btn-ghost btn-sm">Delegate Vote</button>
+          </form>
+          <div id="delegation-list" class="stack-sm mt-sm"></div>
+        </div>
       </div>
 
       <div class="panel">
         <div class="mono label">IN-THREAD SOCIAL MARKETPLACE (BOUNTIES · MICRO-FACTORY · PASSKEY ESCROW)</div>
         <div id="market-listings" class="stack-sm"></div>
         <form id="market-form" class="form-stack mt-sm">
-          <input id="mkt-title" class="input" placeholder="Attach bounty / GPU / hardware listing to thread..." required>
-          <input id="mkt-price" class="input" type="number" value="5000" placeholder="Price (cents, e.g. 5000 = $50)">
+          <div class="field-grid-2">
+            <input id="mkt-title" class="input" placeholder="Attach bounty / GPU / hardware listing..." required>
+            <input id="mkt-price" class="input" type="number" value="5000" placeholder="Price (cents)">
+          </div>
           <button type="submit" class="btn btn-ghost btn-sm">Create In-Thread Listing</button>
         </form>
+
+        <div class="sub-box">
+          <div class="mono label">PLACE MICRO-FACTORY / COMPUTE BID</div>
+          <form id="bid-form" class="form-stack">
+            <select id="bid-listing" class="input"></select>
+            <div class="field-grid-2">
+              <input id="bid-price" class="input" type="number" value="24000" placeholder="Bid price (cents)" required>
+              <input id="bid-hours" class="input" type="number" value="24" placeholder="Turnaround (hours)" required>
+            </div>
+            <input id="bid-proof" class="input" value="ce:factory:cnc-5axis:verified" placeholder="Capability proof CID / attestation" required>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-amber btn-sm">Place Micro-Factory Bid</button>
+              <button type="button" id="btn-fund-escrow" class="btn btn-live btn-sm">Fund Escrow</button>
+            </div>
+          </form>
+          <div id="market-bids" class="stack-sm mt-sm"></div>
+        </div>
+
+        <div class="sub-box">
+          <div class="mono label">ESCROW CONTRACTS &amp; PASSKEY-LOCKED PAYOUT TEST</div>
+          <div id="market-escrows" class="stack-sm"></div>
+          <div id="escrow-result" class="mono code-box mt-sm">Fund an escrow → Deliver proof → Test Passkey-Locked Payout (must fail closed 403 PasskeySignatureRequired without Leif's hardware passkey).</div>
+        </div>
       </div>
     </div>
   </section>
@@ -286,15 +371,19 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
   <button class="bnav-btn" data-tab="networks"><span>Mesh</span></button>
 </nav>
 
-<!-- MODAL: EASY 5-SECOND ACCOUNT CREATION -->
+<!-- MODAL: EASY 5-SECOND ACCOUNT OR BROWSER ED25519 + 2s PoW IDENTITY -->
 <div id="modal-account" class="modal" hidden>
   <div class="modal-card">
     <div class="modal-head">
       <div>
-        <div class="eyebrow mono">SOVEREIGN CE-NET ACCOUNT IN 5 SECONDS</div>
-        <h3>Create Your Trana Account</h3>
+        <div class="eyebrow mono">SOVEREIGN CE-NET ACCOUNT · NO EMAIL OR PHONE</div>
+        <h3>Create Your Trana Identity</h3>
       </div>
       <button class="btn btn-ghost btn-sm" data-close-modal>&times;</button>
+    </div>
+    <div class="seg-tabs">
+      <button type="button" class="seg-btn active" data-acc-mode="fast">5-Second Account</button>
+      <button type="button" class="seg-btn" data-acc-mode="pow">Browser Ed25519 + PoW</button>
     </div>
     <form id="account-form" class="form-stack">
       <input id="acc-handle" class="input" placeholder="Choose a handle (e.g. littlebro, alex, builder1)" required>
@@ -309,6 +398,40 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
       <input id="acc-interests" class="input" placeholder="Interests (comma separated: games, business, robotics, coding)">
       <button type="submit" class="btn btn-amber">Create Account &amp; Mint Capability Key</button>
     </form>
+    <form id="pow-account-form" class="form-stack" hidden>
+      <p class="muted sm">Generates a sovereign Ed25519 keypair in your browser and solves a deterministic Blood Proof-of-Work challenge (~2s anti-spam, zero phone/email).</p>
+      <input id="pow-handle" class="input" placeholder="Choose sovereign handle (e.g. cyberbuilder)" required>
+      <select id="pow-difficulty" class="input">
+        <option value="16">16-bit PoW (~0.3s fast demo)</option>
+        <option value="18" selected>18-bit PoW (~1.5s balanced)</option>
+        <option value="20">20-bit PoW (~2-4s full standard)</option>
+      </select>
+      <div class="code-box mono sm">
+        <div>Ed25519 PubKey: <span id="pow-pubkey-preview">generating...</span></div>
+      </div>
+      <div id="pow-progress" class="code-box mono sm" hidden>Ready to solve PoW challenge...</div>
+      <div class="btn-row">
+        <button type="button" id="btn-regen-ed25519" class="btn btn-ghost btn-sm">Regenerate Key</button>
+        <button type="submit" id="btn-pow-submit" class="btn btn-amber">Solve PoW &amp; Register Identity</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: INTERACTIVE 3D CINEMA PLAYER (RIGHT INSIDE ce://trana) -->
+<div id="modal-cinema" class="modal" hidden>
+  <div class="modal-card modal-cinema">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow mono">INTERACTIVE 3D CINEMA · SELF-HOSTED ON CE://TRANA</div>
+        <h3 id="cinema-modal-title">3D Cinema Episode</h3>
+      </div>
+      <div class="btn-row">
+        <a id="cinema-direct-link" class="btn btn-ghost btn-sm" href="./cinema/07/Live.html" target="_blank" rel="noopener">Open Tab ↗</a>
+        <button class="btn btn-ghost btn-sm" data-close-modal>&times;</button>
+      </div>
+    </div>
+    <iframe id="cinema-frame" class="cinema-iframe" title="Interactive 3D Cinema Player" allow="fullscreen; autoplay"></iframe>
   </div>
 </div>
 

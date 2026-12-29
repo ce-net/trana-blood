@@ -132,6 +132,52 @@ pub struct PowChallengeReq {
 }
 
 @derive(std.Json)
+pub struct PowRegisterReq {
+    pub handle: str,
+    pub pubkey_ed25519: str,
+    pub client_addr: str,
+    pub solution: PowSolution,
+}
+
+@derive(std.Json)
+pub struct PowRegisterResp {
+    pub ok: bool,
+    pub identity: BrowserIdentity,
+    pub starter_grant: CapGrant,
+    pub limits: PublicPostLimits,
+}
+
+@derive(std.Json)
+pub struct FlagContentApiReq {
+    pub grant_id: str,
+    pub flagger_identity_id: str,
+    pub content_id: str,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct RemoveContentApiReq {
+    pub grant_id: str,
+    pub content_id: str,
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct CreateProposalApiReq {
+    pub grant_id: str,
+    pub title: str,
+    pub description: str,
+    pub topic: str,
+    pub space: str,
+    pub thread_id: str,
+    pub doc_cid: str,
+    pub mode: VotingMode,
+    pub options: Vec<str>,
+    pub credit_budget: u64,
+    pub budget_usd_cents: u64,
+}
+
+@derive(std.Json)
 pub struct CastBallotApiReq {
     pub grant_id: str,
     pub proposal_id: str,
@@ -164,6 +210,33 @@ pub struct CreateListingApiReq {
 }
 
 @derive(std.Json)
+pub struct PlaceBidApiReq {
+    pub grant_id: str,
+    pub listing_id: str,
+    pub price_cents: u64,
+    pub turnaround_hours: u64,
+    pub capability_proof: str,
+    pub notes: str,
+}
+
+@derive(std.Json)
+pub struct FundEscrowApiReq {
+    pub grant_id: str,
+    pub listing_id: str,
+    pub bid_id: str,
+    pub provider_account: str,
+    pub amount_cents: u64,
+}
+
+@derive(std.Json)
+pub struct DeliverEscrowApiReq {
+    pub grant_id: str,
+    pub escrow_id: str,
+    pub delivery_cid: str,
+    pub delivery_notes: str,
+}
+
+@derive(std.Json)
 pub struct ReleaseEscrowApiReq {
     pub grant_id: str,
     pub escrow_id: str,
@@ -179,6 +252,32 @@ pub struct PutCidApiReq {
     pub space: str,
     pub body: str,
     pub tags: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct ApplyGossipApiReq {
+    pub grant_id: str,
+    pub delta: GossipDelta,
+}
+
+@derive(std.Json)
+pub struct PublicStatusResp {
+    pub ok: bool,
+    pub public_enabled: bool,
+    pub kill_switch_reason: str,
+    pub kill_switch_updated_by: str,
+    pub kill_switch_updated_at_s: u64,
+    pub public_broadcast_principal: str,
+    pub default_pow_difficulty_bits: u64,
+    pub active_everyone_grants: u64,
+    pub revoked_everyone_grants: u64,
+    pub browser_identities: u64,
+    pub flags_count: u64,
+    pub hidden_content_ids: Vec<str>,
+    pub tombstones_count: u64,
+    pub global_read_open: bool,
+    pub global_post_open: bool,
+    pub private_org_open: bool,
 }
 
 @derive(std.Json)
@@ -214,7 +313,23 @@ pub struct FullUniverseResp {
     pub gossip: GossipLog,
 }
 
-/// Complete v2.0.0 unified node state combining core Trana + PublicGate + Governance + Marketplace + CID/Gossip.
+@derive(std.Json)
+priv struct StateStoreColl {
+    pub app: str,
+    pub coll: str,
+}
+
+@derive(std.Json)
+priv struct StateStorePutReq {
+    pub at: StateStoreColl,
+    pub key: str,
+    pub value: str,
+    pub if_version: Option<u64>,
+    pub insert_only: bool,
+    pub cap: str,
+}
+
+/// Complete v2.1.0 unified node state combining core Trana + PublicGate + Governance + Marketplace + CID/Gossip.
 @derive(std.Json)
 pub struct TranaNodeState {
     pub core: TranaState,
@@ -223,6 +338,16 @@ pub struct TranaNodeState {
     pub marketplace: MarketplaceState,
     pub cid_store: CidStore,
     pub gossip: GossipLog,
+}
+
+priv struct ServerBox {
+    ns: TranaNodeState,
+    req_tick: u64,
+}
+
+priv struct DispatchOutcome {
+    response: std.bytes.Bytes,
+    snapshot_json: Option<str>,
 }
 
 priv fn empty_gossip_event(now_s: u64) -> GossipEvent {
@@ -240,9 +365,204 @@ priv fn empty_gossip_event(now_s: u64) -> GossipEvent {
     }
 }
 
-priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeState {
+priv fn has_proposal_mode(gov: GovernanceState, mode: VotingMode) -> bool {
+    for p in gov.proposals {
+        if p.mode == mode {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_browser_identity(pgate: PublicGateState, identity_id: str) -> bool {
+    for ident in pgate.identities {
+        if ident.identity_id == identity_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ensure_v21_enhancements(mut ns: TranaNodeState, now_s: u64) {
+    ns.core.version = "2.1.0"
+    let root = make_root_grant(ns.core.network_id.clone(), now_s)
+
+    // Ensure 3 founding Established identities exist for live 3-flag community moderation checks
+    let est_created = if now_s > 172800 { now_s - 172800 } else { 1 }
+    if !has_browser_identity(ns.public_gate, "id:pub:leif") {
+        ns.public_gate.identities.push(BrowserIdentity {
+            identity_id: "id:pub:leif",
+            handle: "leif",
+            pubkey_ed25519: "a485ec3700000000000000000000000000000000000000000000000000000001",
+            registered_addr: "ce-net:debian",
+            created_at_s: est_created,
+            replies_from_others: 24,
+            frozen: false,
+            frozen_reason: "",
+            frozen_by: "",
+            frozen_at_s: 0,
+            grant_id: "g-root-cenet",
+        })
+    }
+    if !has_browser_identity(ns.public_gate, "id:pub:kindly") {
+        ns.public_gate.identities.push(BrowserIdentity {
+            identity_id: "id:pub:kindly",
+            handle: "kindly",
+            pubkey_ed25519: "6690142500000000000000000000000000000000000000000000000000000002",
+            registered_addr: "ce-net:debian",
+            created_at_s: est_created,
+            replies_from_others: 18,
+            frozen: false,
+            frozen_reason: "",
+            frozen_by: "",
+            frozen_at_s: 0,
+            grant_id: "g-public-onboarding",
+        })
+    }
+    if !has_browser_identity(ns.public_gate, "id:pub:mentor-aria") {
+        ns.public_gate.identities.push(BrowserIdentity {
+            identity_id: "id:pub:mentor-aria",
+            handle: "mentor-aria",
+            pubkey_ed25519: "99f1c2d300000000000000000000000000000000000000000000000000000003",
+            registered_addr: "ce-net:foreman-ops-1",
+            created_at_s: est_created,
+            replies_from_others: 12,
+            frozen: false,
+            frozen_reason: "",
+            frozen_by: "",
+            frozen_at_s: 0,
+            grant_id: "g-public-onboarding",
+        })
+    }
+
+    // Ensure interactive proposals exist for all 4 voting modes (Quadratic, RankedChoice, LiquidDemocracy, ReasonsFirst)
+    if !has_proposal_mode(ns.governance, VotingMode.RankedChoice) {
+        let _ = create_proposal(
+            ns.core,
+            mut ns.governance,
+            .Some(root.clone()),
+            "Prioritize Next 3D Interactive Cinema & Learn Track",
+            "Rank which deep-dive interactive 3D cinema + hands-on Learn track should ship next on ce://trana.",
+            "cinema",
+            "global",
+            "room:learn-lab",
+            "cid:trana-cinema-roadmap-v21",
+            VotingMode.RankedChoice,
+            ["Robotics & Custom PCBs", "3D Game Engine in Blood", "Space & Megastructures"],
+            0,
+            0,
+            .None,
+            now_s + 2592000,
+            now_s,
+        ) catch {
+            _ => Proposal {
+                proposal_id: "prop-rc-fallback",
+                title: "",
+                description: "",
+                topic: "",
+                space: "",
+                network: "",
+                thread_id: "",
+                doc_cid: "",
+                proposer: "",
+                mode: VotingMode.RankedChoice,
+                options: [],
+                credit_budget: 0,
+                budget_usd_cents: 0,
+                impact_sim: .None,
+                created_at_s: now_s,
+                closes_at_s: now_s,
+                closed: false,
+            }
+        }
+    }
+
+    if !has_proposal_mode(ns.governance, VotingMode.LiquidDemocracy) {
+        let _ = create_proposal(
+            ns.core,
+            mut ns.governance,
+            .Some(root.clone()),
+            "Allocate Community Micro-Factory Grant Pool",
+            "Vote directly or delegate your voting power by topic to a trusted builder or mentor.",
+            "microfactory",
+            "global",
+            "room:dream-builders",
+            "cid:trana-microfactory-pool-v21",
+            VotingMode.LiquidDemocracy,
+            ["Youth Hardware Starter Kits", "Open GPU Inference Nodes", "School Trana Mesh Nodes"],
+            0,
+            500000,
+            .None,
+            now_s + 2592000,
+            now_s,
+        ) catch {
+            _ => Proposal {
+                proposal_id: "prop-ld-fallback",
+                title: "",
+                description: "",
+                topic: "",
+                space: "",
+                network: "",
+                thread_id: "",
+                doc_cid: "",
+                proposer: "",
+                mode: VotingMode.LiquidDemocracy,
+                options: [],
+                credit_budget: 0,
+                budget_usd_cents: 0,
+                impact_sim: .None,
+                created_at_s: now_s,
+                closes_at_s: now_s,
+                closed: false,
+            }
+        }
+    }
+
+    if !has_proposal_mode(ns.governance, VotingMode.ReasonsFirst) {
+        let _ = create_proposal(
+            ns.core,
+            mut ns.governance,
+            .Some(root),
+            "Set Default Browser PoW Difficulty Policy",
+            "Every ballot requires a clear >=20-character reason explaining trade-offs between onboarding speed and spam resistance.",
+            "security",
+            "global",
+            "room:global",
+            "cid:trana-pow-policy-v21",
+            VotingMode.ReasonsFirst,
+            ["16-bit Fast (~0.4s)", "20-bit Standard (~2s)", "Adaptive Load-Based"],
+            0,
+            0,
+            .None,
+            now_s + 2592000,
+            now_s,
+        ) catch {
+            _ => Proposal {
+                proposal_id: "prop-rf-fallback",
+                title: "",
+                description: "",
+                topic: "",
+                space: "",
+                network: "",
+                thread_id: "",
+                doc_cid: "",
+                proposer: "",
+                mode: VotingMode.ReasonsFirst,
+                options: [],
+                credit_budget: 0,
+                budget_usd_cents: 0,
+                impact_sim: .None,
+                created_at_s: now_s,
+                closes_at_s: now_s,
+                closed: false,
+            }
+        }
+    }
+}
+
+pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeState {
     let core = seed_universe(node_id, network_id, now_s)
-    // Add the 6 real interactive 3D cinema films from trana-web/site/videos.json
+    // Add the real interactive 3D cinema films (episodes 07, 08, 12)
     core.media.push(MediaItem {
         media_id: "cinema-07",
         cid: "cid:cinema-07-shovel-vs-robots",
@@ -315,7 +635,7 @@ priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSt
         chat_room_id: "room:learn-lab",
         created_at_s: now_s,
     })
-    core.version = "2.0.0"
+    core.version = "2.1.0"
 
     let pgate = init_public_gate(network_id, now_s)
     let gov = empty_governance_state()
@@ -336,7 +656,7 @@ priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSt
         core,
         mut gov,
         .Some(root.clone()),
-        "Adopt ce://trana Blood v2.0 as Canonical Standard",
+        "Adopt ce://trana Blood v2.1 as Canonical Standard",
         "Make Blood-powered ce://trana + preserved Rust cells the unified open-source standard for trust, messaging, media, Learn, voting, marketplace, and all-networks federation.",
         "governance",
         "global",
@@ -440,7 +760,7 @@ priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSt
         _ => empty_gossip_event(now_s)
     }
 
-    TranaNodeState {
+    let ns = TranaNodeState {
         core: move core,
         public_gate: move pgate,
         governance: move gov,
@@ -448,12 +768,25 @@ priv fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSt
         cid_store: move cstore,
         gossip: move glog,
     }
+    ensure_v21_enhancements(mut ns, now_s)
+    ns
 }
 
-priv fn save_node_file(path: str, ns: TranaNodeState) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn persist_node_state(path: str, ns: TranaNodeState) -> str needs { std.sys.Fs } {
     let encoded = std.json.encode(ns)
-    std.sys.write_text(path, encoded) catch {
-        std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: failed saving node state")
+    if !path.is_empty() {
+        let _ = std.sys.write_text(path, encoded.clone()) catch {
+            std.sys.IoError { .. } => ()
+        }
+    }
+    encoded
+}
+
+priv fn write_snapshot_file(path: str, encoded: str) needs { std.sys.Fs } {
+    if !path.is_empty() {
+        let _ = std.sys.write_text(path, encoded) catch {
+            std.sys.IoError { .. } => ()
+        }
     }
 }
 
@@ -480,11 +813,13 @@ pub fn load_or_seed_node(data_dir: str, node_id: str, network_id: str, now_s: u6
             let decoded = std.json.decode<TranaNodeState>(raw) catch {
                 std.json.Bad { .. } => seed_full_node(node_id, network_id, now_s),
             }
+            ensure_v21_enhancements(mut decoded, now_s)
+            let _ = persist_node_state(state_path, decoded)
             return decoded
         }
     }
     let seeded = seed_full_node(node_id, network_id, now_s)
-    save_node_file(state_path, seeded)
+    let _ = persist_node_state(state_path, seeded)
     seeded
 }
 
@@ -505,6 +840,64 @@ priv fn run_ce_cell(cell: str, op: str, arg: str) -> str needs { std.sys.Process
         std.sys.Nonzero { .. } => return "",
     }
     out.stdout.trim()
+}
+
+/// Async background state.store replication worker: never blocks HTTP requests,
+/// coalesces bursts to the latest snapshot, and logs once cleanly if unauthorized/unreachable.
+priv fn run_state_store_replicator(
+    move rx: std.sync.Receiver<str>,
+    node_id: str,
+) needs { std.sys.Process, std.sys.Stdio } {
+    let warned = false
+    let key = "node:$node_id"
+    loop (seq: u64 = 1) {
+        let snap = rx.recv() catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        // Coalesce burst mutations to latest snapshot before running subprocess
+        let latest = move snap
+        loop (drain_i: u64 = 0) {
+            if drain_i >= 16 {
+                break
+            }
+            match rx.try_recv() {
+                .Ok(newer) => {
+                    latest = move newer
+                    continue(drain_i + 1)
+                },
+                .Err(_) => break,
+            }
+        }
+        let put_req = StateStorePutReq {
+            at: StateStoreColl { app: "trana-blood", coll: "snapshots" },
+            key: key.clone(),
+            value: move latest,
+            if_version: .None,
+            insert_only: false,
+            cap: "",
+        }
+        let arg = std.json.encode(put_req)
+        let cmd = std.sys.command("ce")
+        cmd.args.push("cell")
+        cmd.args.push("call")
+        cmd.args.push("state.store")
+        cmd.args.push("Put")
+        cmd.args.push(move arg)
+        cmd.timeout_ns = 3000000000
+        let ok = try {
+            let _ = std.sys.Process.run(cmd)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.sys.Nonzero { .. } => false,
+        }
+        if !ok && !warned {
+            std.sys.Stdio.eprintln("trana-blood: state.store snapshot replication unavailable or ungranted (app=trana-blood coll=snapshots key=$key); local JSON persistence remains active")
+            warned = true
+        }
+        continue(seq + 1)
+    }
+    std.sync.Receiver.release(move rx)
 }
 
 priv fn bridge_rust_cells() -> RustCellsResp needs { std.sys.Process } {
@@ -549,19 +942,129 @@ priv fn bridge_rust_cells() -> RustCellsResp needs { std.sys.Process } {
     }
 }
 
-priv fn build_http_response(status: str, content_type: str, body: str) -> std.bytes.Bytes {
-    let b = std.bytes.Bytes.new()
-    let body_bytes = std.bytes.of_str(body)
-    let len = body_bytes.len()
+priv fn ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+/// Strict fail-closed relative path validator for static & cinema file serving.
+/// Refuses any `..`, `.`, leading/trailing `/`, `\`, `%`, `//`, or control bytes.
+pub fn is_safe_rel_path(rel: str) -> bool {
+    if rel.is_empty() || rel.starts_with("/") || rel.ends_with("/") {
+        return false
+    }
+    if rel.contains("..") || rel.contains("\\") || rel.contains("%") || rel.contains("//") {
+        return false
+    }
+    for i in 0..rel.len() {
+        let b = rel.byte(i)
+        if b < 32 || b == 127 {
+            return false
+        }
+    }
+    for seg in rel.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return false
+        }
+    }
+    true
+}
+
+/// MIME type resolver supporting text + binary cinema assets.
+pub fn mime_type_for_path(path: str) -> str {
+    let low = ascii_lower_str(path)
+    if low.ends_with(".html") || low.ends_with(".htm") {
+        return "text/html; charset=utf-8"
+    }
+    if low.ends_with(".js") || low.ends_with(".mjs") {
+        return "application/javascript; charset=utf-8"
+    }
+    if low.ends_with(".css") {
+        return "text/css; charset=utf-8"
+    }
+    if low.ends_with(".json") {
+        return "application/json; charset=utf-8"
+    }
+    if low.ends_with(".md") {
+        return "text/markdown; charset=utf-8"
+    }
+    if low.ends_with(".txt") {
+        return "text/plain; charset=utf-8"
+    }
+    if low.ends_with(".jpg") || low.ends_with(".jpeg") {
+        return "image/jpeg"
+    }
+    if low.ends_with(".png") {
+        return "image/png"
+    }
+    if low.ends_with(".webp") {
+        return "image/webp"
+    }
+    if low.ends_with(".svg") {
+        return "image/svg+xml"
+    }
+    if low.ends_with(".m4a") {
+        return "audio/mp4"
+    }
+    if low.ends_with(".mp4") {
+        return "video/mp4"
+    }
+    if low.ends_with(".webm") {
+        return "video/webm"
+    }
+    if low.ends_with(".wasm") {
+        return "application/wasm"
+    }
+    "application/octet-stream"
+}
+
+priv fn build_http_bytes_response(
+    status: str,
+    content_type: str,
+    body: [u8],
+    cache_control: str,
+    extra_headers: str,
+    head_only: bool,
+) -> std.bytes.Bytes {
+    let len = body.len()
+    let cap = if head_only { 512 } else { 512 + len }
+    let b = std.bytes.Bytes.with_capacity(cap)
     b.push_str("HTTP/1.1 ")
     b.push_str(status)
     b.push_str("\r\nContent-Type: ")
     b.push_str(content_type)
     b.push_str("\r\nContent-Length: ")
     b.push_u64(len)
-    b.push_str("\r\nCache-Control: no-store\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.0.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
-    b.push_bytes(body_bytes.view_of())
+    b.push_str("\r\nCache-Control: ")
+    b.push_str(cache_control)
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.1.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    if !extra_headers.is_empty() {
+        b.push_str(extra_headers)
+    }
+    b.push_str("Connection: close\r\n\r\n")
+    if !head_only && len > 0 {
+        b.push_bytes(body)
+    }
     b
+}
+
+priv fn build_http_response(status: str, content_type: str, body: str) -> std.bytes.Bytes {
+    let body_bytes = std.bytes.of_str(body)
+    build_http_bytes_response(status, content_type, body_bytes.view_of(), "no-store", "", false)
+}
+
+priv fn build_redirect_response(location: str) -> std.bytes.Bytes {
+    let extra = "Location: $location\r\n"
+    let empty: Vec<u8> = []
+    build_http_bytes_response("302 Found", "text/plain; charset=utf-8", empty.view_of(), "no-store", extra, false)
 }
 
 priv fn json_err(code: str, err: str, detail: str) -> std.bytes.Bytes {
@@ -573,13 +1076,180 @@ priv fn json_ok(payload: str) -> std.bytes.Bytes {
     build_http_response("200 OK", "application/json; charset=utf-8", payload)
 }
 
-priv fn serve_static_file(web_dir: str, rel_path: str, content_type: str) -> std.bytes.Bytes needs { std.sys.Fs } {
-    let full = std.path.join(web_dir, rel_path)
-    let text = std.sys.Fs.read_text(full) catch {
-        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Not found"),
-        std.Malformed { .. } => return build_http_response("500 Internal Server Error", "text/plain; charset=utf-8", "UTF-8 error"),
+priv fn ok_no_snap(move resp: std.bytes.Bytes) -> DispatchOutcome {
+    DispatchOutcome { response: move resp, snapshot_json: .None }
+}
+
+priv fn ok_with_snap(move resp: std.bytes.Bytes, move snap: str) -> DispatchOutcome {
+    DispatchOutcome { response: move resp, snapshot_json: .Some(move snap) }
+}
+
+priv fn serve_static_file(web_dir: str, rel_path: str, content_type: str, head_only: bool) -> std.bytes.Bytes needs { std.sys.Fs } {
+    if !is_safe_rel_path(rel_path) {
+        return json_err("403 Forbidden", "PathTraversalDenied", "unsafe static path rejected")
     }
-    build_http_response("200 OK", content_type, text)
+    let full = std.path.join(web_dir, rel_path)
+    let raw = std.sys.Fs.read(full) catch {
+        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Not found"),
+    }
+    build_http_bytes_response("200 OK", content_type, raw.view_of(), "no-store", "", head_only)
+}
+
+priv fn resolve_cinema_dir(web_dir: str, explicit_dir: str) -> str needs { std.sys.Fs } {
+    let candidates: Vec<str> = []
+    if !explicit_dir.trim().is_empty() {
+        candidates.push(explicit_dir.trim())
+    }
+    // Probe sibling repos relative to web_dir's parent repo directory
+    let repo_dir = std.path.parent(web_dir) catch { NotFound { .. } => "." }
+    let dev_dir = std.path.parent(repo_dir) catch { NotFound { .. } => ".." }
+    candidates.push(std.path.join(dev_dir.clone(), "trana-web/site/cinema"))
+    candidates.push(std.path.join(dev_dir, "trana-video-stage/site/cinema"))
+    candidates.push("../trana-web/site/cinema")
+    candidates.push("../trana-video-stage/site/cinema")
+
+    for cand in candidates {
+        let exists = std.sys.Fs.exists(cand.clone()) catch {
+            std.sys.IoError { .. } => false,
+        }
+        if exists {
+            let resolved = std.sys.Fs.resolve(cand.clone()) catch {
+                std.sys.IoError { .. } => cand.clone(),
+            }
+            return resolved
+        }
+    }
+    ""
+}
+
+priv fn serve_cinema_file(
+    cinema_dir: str,
+    rel_path: str,
+    range_hdr: str,
+    head_only: bool,
+) -> std.bytes.Bytes needs { std.sys.Fs } {
+    if !is_safe_rel_path(rel_path) {
+        return json_err("403 Forbidden", "PathTraversalDenied", "path traversal refused fail-closed")
+    }
+    if cinema_dir.is_empty() {
+        return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema directory not configured")
+    }
+    let root_real = std.sys.Fs.resolve(cinema_dir) catch {
+        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema root missing"),
+    }
+    let joined = std.path.join(root_real.clone(), rel_path)
+    let file_real = std.sys.Fs.resolve(joined) catch {
+        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema asset not found"),
+    }
+    let root_prefix = "$root_real/"
+    if !file_real.starts_with(root_prefix) {
+        return json_err("403 Forbidden", "PathTraversalDenied", "symlink escape refused fail-closed")
+    }
+    let mime = mime_type_for_path(rel_path)
+
+    // HEAD request: report exact byte length without reading entire file
+    if head_only {
+        let fd = std.sys.Fs.open(file_real.clone(), std.sys.OpenHow.Read) catch {
+            std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema asset not found"),
+        }
+        let total = std.sys.Fs.size(fd) catch {
+            std.sys.IoError { .. } => 0,
+        }
+        let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+        let hdr = std.bytes.Bytes.with_capacity(512)
+        hdr.push_str("HTTP/1.1 200 OK\r\nContent-Type: ")
+        hdr.push_str(mime)
+        hdr.push_str("\r\nContent-Length: ")
+        hdr.push_u64(total)
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.1.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        return hdr
+    }
+
+    // Range request support (206 Partial Content) for smooth audio/video streaming
+    if range_hdr.starts_with("bytes=") {
+        let spec = range_hdr.replace("bytes=", "").trim()
+        let dash = spec.find("-") catch { NotFound { .. } => 999999 }
+        if dash != 999999 {
+            let start_s = spec[0..dash].trim()
+            let end_s = if dash + 1 < spec.len() { spec[(dash + 1)..spec.len()].trim() } else { "" }
+            let start_opt: Option<u64> = if start_s.is_empty() {
+                .None
+            } else {
+                let v = std.num.parse_u64(start_s) catch {
+                    std.Malformed { .. } => 999999999999,
+                    std.Overflow { .. } => 999999999999,
+                }
+                if v == 999999999999 { .None } else { .Some(v) }
+            }
+            if start_opt is .Some(start) {
+                let fd = std.sys.Fs.open(file_real.clone(), std.sys.OpenHow.Read) catch {
+                    std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema asset not found"),
+                }
+                let total = std.sys.Fs.size(fd) catch {
+                    std.sys.IoError { .. } => 0,
+                }
+                if total == 0 || start >= total {
+                    let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+                    let empty_v: Vec<u8> = []
+                    return build_http_bytes_response(
+                        "416 Range Not Satisfiable",
+                        "text/plain; charset=utf-8",
+                        empty_v.view_of(),
+                        "no-store",
+                        "Content-Range: bytes */$total\r\n",
+                        false,
+                    )
+                }
+                let max_chunk: u64 = 2097152
+                let req_end: u64 = if end_s.is_empty() {
+                    let capped = start + max_chunk - 1
+                    if capped >= total { total - 1 } else { capped }
+                } else {
+                    let parsed = std.num.parse_u64(end_s) catch {
+                        std.Malformed { .. } => total - 1,
+                        std.Overflow { .. } => total - 1,
+                    }
+                    if parsed >= total { total - 1 } else { parsed }
+                }
+                if req_end < start {
+                    let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+                    let empty_v: Vec<u8> = []
+                    return build_http_bytes_response(
+                        "416 Range Not Satisfiable",
+                        "text/plain; charset=utf-8",
+                        empty_v.view_of(),
+                        "no-store",
+                        "Content-Range: bytes */$total\r\n",
+                        false,
+                    )
+                }
+                let chunk_len = (req_end - start) + 1
+                let chunk = std.bytes.Bytes.with_capacity(chunk_len)
+                let offset = start
+                let remaining = chunk_len
+                while remaining > 0 {
+                    let n = std.sys.Fs.read_at(fd, offset, remaining, mut chunk) catch {
+                        std.sys.IoError { .. } => 0,
+                    }
+                    if n == 0 {
+                        break
+                    }
+                    offset += n
+                    remaining -= n
+                }
+                let _ = std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => () }
+                let actual_end = if chunk.len() == 0 { start } else { start + chunk.len() - 1 }
+                let extra = "Accept-Ranges: bytes\r\nContent-Range: bytes $start-$actual_end/$total\r\n"
+                return build_http_bytes_response("206 Partial Content", mime, chunk.view_of(), "public, max-age=300", extra, false)
+            }
+        }
+    }
+
+    // Standard full binary read via std.sys.Fs.read -> Vec<u8>
+    let raw = std.sys.Fs.read(file_real) catch {
+        std.sys.IoError { .. } => return build_http_response("404 Not Found", "text/plain; charset=utf-8", "Cinema asset not found"),
+    }
+    build_http_bytes_response("200 OK", mime, raw.view_of(), "public, max-age=300", "Accept-Ranges: bytes\r\n", false)
 }
 
 priv fn extract_body(req: str) -> str {
@@ -601,12 +1271,39 @@ priv fn parse_method_and_path(req: str) -> Vec<str> {
     lines[0].split(" ")
 }
 
-priv fn extract_header_val(req: str, lower_key: str, title_key: str) -> str {
-    for line in req.lines() {
-        if line.starts_with(title_key) || line.starts_with(lower_key) {
-            let parts = line.split(":")
-            if parts.len() >= 2 {
-                return parts[1].trim()
+priv fn extract_header_val(req: str, lower_key: str, _title_key: str) -> str {
+    let hdr_end = req.find("\r\n\r\n") catch {
+        NotFound { .. } => req.len(),
+    }
+    let hdr_block = req[0..hdr_end].clone()
+    let target = ascii_lower_str(lower_key.replace(":", "")).trim()
+    for line in hdr_block.lines() {
+        let colon = line.find(":") catch {
+            NotFound { .. } => continue,
+        }
+        let name = ascii_lower_str(line[0..colon].clone()).trim()
+        if name == target {
+            if colon + 1 < line.len() {
+                return line[(colon + 1)..line.len()].trim()
+            }
+            return ""
+        }
+    }
+    ""
+}
+
+priv fn parse_query_param(raw_path: str, key: str) -> str {
+    let q_parts = raw_path.split("?")
+    if q_parts.len() < 2 {
+        return ""
+    }
+    let query = q_parts[1].clone()
+    let prefix = "$key="
+    for pair in query.split("&") {
+        if pair.starts_with(prefix) {
+            let start = prefix.len()
+            if start <= pair.len() {
+                return pair[start..pair.len()].clone()
             }
         }
     }
@@ -614,7 +1311,7 @@ priv fn extract_header_val(req: str, lower_key: str, title_key: str) -> str {
 }
 
 priv fn parse_content_length(req: str) -> u64 {
-    let raw = extract_header_val(req, "content-length:", "Content-Length:")
+    let raw = extract_header_val(req, "content-length", "Content-Length")
     if raw.is_empty() {
         return 0
     }
@@ -630,7 +1327,7 @@ priv fn read_full_http_request(conn: std.os.Fd, mut buf: std.bytes.Bytes) -> str
     let expected_total: u64 = 0
     let headers_done: bool = false
     loop (reads: u64 = 0) {
-        if reads >= 32 {
+        if reads >= 256 || buf.len() >= 4194304 {
             break
         }
         tmp.clear()
@@ -683,55 +1380,164 @@ priv fn parse_ranker_param(raw_path: str) -> RankerKind {
     RankerKind.Chronological
 }
 
-priv fn handle_http_request(
-    mut ns: TranaNodeState,
-    web_dir: str,
-    state_path: str,
-    raw_req: str,
-    now_s: u64,
-) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+/// Pure guard rejecting unsafe `/cinema/...` paths before any filesystem access.
+pub fn check_cinema_path_guard(raw_req: str) -> Option<std.bytes.Bytes> {
     let parts = parse_method_and_path(raw_req)
     if parts.len() < 2 {
-        return json_err("400 Bad Request", "BadRequest", "malformed request line")
+        return .None
+    }
+    let path_parts = parts[1].split("?")
+    let path = path_parts[0].clone()
+    if path.starts_with("/cinema/") {
+        let rel = path[8..path.len()].clone()
+        if !is_safe_rel_path(rel) {
+            return .Some(json_err("403 Forbidden", "PathTraversalDenied", "path traversal refused fail-closed"))
+        }
+    }
+    .None
+}
+
+/// Lock-free static & binary `/cinema/...` file handler (needs only `std.sys.Fs`).
+priv fn try_handle_static_request(
+    web_dir: str,
+    cinema_dir: str,
+    raw_req: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    if check_cinema_path_guard(raw_req) is .Some(denied) {
+        return .Some(move denied)
+    }
+    let parts = parse_method_and_path(raw_req)
+    if parts.len() < 2 {
+        return .Some(json_err("400 Bad Request", "BadRequest", "malformed request line"))
+    }
+    let method = parts[0].clone()
+    let raw_path = parts[1].clone()
+    let path_parts = raw_path.split("?")
+    let path = path_parts[0].clone()
+    let is_head = method == "HEAD"
+
+    if method == "GET" || is_head {
+        if path == "/" || path == "/index.html" {
+            return .Some(serve_static_file(web_dir, "index.html", "text/html; charset=utf-8", is_head))
+        }
+        if path == "/app.js" {
+            return .Some(serve_static_file(web_dir, "app.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/styles.css" {
+            return .Some(serve_static_file(web_dir, "styles.css", "text/css; charset=utf-8", is_head))
+        }
+        if path == "/vision" {
+            return .Some(serve_static_file(web_dir, "vision.md", "text/markdown; charset=utf-8", is_head))
+        }
+        if path == "/videos" || path == "/videos/" {
+            return .Some(build_redirect_response("/"))
+        }
+        if path.starts_with("/cinema/") {
+            let rel = path[8..path.len()].clone()
+            let range_hdr = extract_header_val(raw_req, "range", "Range")
+            return .Some(serve_cinema_file(cinema_dir, rel, range_hdr, is_head))
+        }
+    }
+
+    .None
+}
+
+/// Lock-free handler for static web files, binary `/cinema/...` assets, and bridged Rust cells.
+/// Executes completely outside the node state mutex so static & cinema traffic scales linearly across all workers.
+priv fn try_handle_lockfree_request(
+    web_dir: str,
+    cinema_dir: str,
+    raw_req: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Process } {
+    if try_handle_static_request(web_dir, cinema_dir, raw_req) is .Some(resp) {
+        return .Some(move resp)
+    }
+    let parts = parse_method_and_path(raw_req)
+    if parts.len() >= 2 {
+        let method = parts[0].clone()
+        let path_parts = parts[1].split("?")
+        let path = path_parts[0].clone()
+        if method == "GET" && path == "/api/rust-cells" {
+            let bridged = bridge_rust_cells()
+            return .Some(json_ok(std.json.encode(bridged)))
+        }
+    }
+    .None
+}
+
+priv fn build_public_status_resp(pgate: PublicGateState, now_s: u64) -> PublicStatusResp {
+    let active_eg: u64 = 0
+    for g in pgate.everyone_grants {
+        if !g.revoked && g.expires_at_s > now_s {
+            active_eg += 1
+        }
+    }
+    PublicStatusResp {
+        ok: true,
+        public_enabled: pgate.public_enabled,
+        kill_switch_reason: pgate.kill_switch_reason.clone(),
+        kill_switch_updated_by: pgate.kill_switch_updated_by.clone(),
+        kill_switch_updated_at_s: pgate.kill_switch_updated_at_s,
+        public_broadcast_principal: pgate.public_broadcast_principal.clone(),
+        default_pow_difficulty_bits: pgate.default_pow_difficulty_bits,
+        active_everyone_grants: active_eg,
+        revoked_everyone_grants: pgate.revoked_everyone_grant_ids.len(),
+        browser_identities: pgate.identities.len(),
+        flags_count: pgate.flags.len(),
+        hidden_content_ids: pgate.hidden_content_ids.clone(),
+        tombstones_count: pgate.tombstones.len(),
+        global_read_open: is_public_open(pgate, Right.ChatRead, "global", now_s),
+        global_post_open: is_public_open(pgate, Right.ChatPost, "global", now_s),
+        private_org_open: is_public_open(pgate, Right.ChatRead, "org-internal", now_s),
+    }
+}
+
+/// Pure stateful HTTP API dispatcher (zero host effects — 100% testable in Blood VM).
+/// Returns serialized snapshot JSON in `DispatchOutcome.snapshot_json` on every mutating op.
+priv fn handle_stateful_api_request(
+    mut ns: TranaNodeState,
+    raw_req: str,
+    now_s: u64,
+) -> DispatchOutcome {
+    let parts = parse_method_and_path(raw_req)
+    if parts.len() < 2 {
+        return ok_no_snap(json_err("400 Bad Request", "BadRequest", "malformed request line"))
     }
     let method = parts[0].clone()
     let raw_path = parts[1].clone()
     let path_parts = raw_path.split("?")
     let path = path_parts[0].clone()
     let body = extract_body(raw_req)
-    let hdr_grant_id = extract_header_val(raw_req, "x-trana-grant:", "X-Trana-Grant:")
-
-    // Static web app routes
-    if method == "GET" && (path == "/" || path == "/index.html") {
-        return serve_static_file(web_dir, "index.html", "text/html; charset=utf-8")
-    }
-    if method == "GET" && path == "/app.js" {
-        return serve_static_file(web_dir, "app.js", "application/javascript; charset=utf-8")
-    }
-    if method == "GET" && path == "/styles.css" {
-        return serve_static_file(web_dir, "styles.css", "text/css; charset=utf-8")
-    }
-    if method == "GET" && path == "/vision" {
-        return serve_static_file(web_dir, "vision.md", "text/markdown; charset=utf-8")
-    }
+    let hdr_grant_id = extract_header_val(raw_req, "x-trana-grant", "X-Trana-Grant")
 
     // API: Health
     if method == "GET" && path == "/api/health" {
         let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let h = health_op(ns.core, g, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "health capability denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "health capability denied"))
         }
-        return json_ok(std.json.encode(h))
+        return ok_no_snap(json_ok(std.json.encode(h)))
     }
 
     // API: Explicit Default-Deny verification endpoint
     if method == "GET" && path == "/api/verify-deny" {
         let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
         let _ = health_op(ns.core, g, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "fail-closed capability gate enforced")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "fail-closed capability gate enforced"))
         }
-        return json_ok("{\"ok\":true,\"authorized\":true}")
+        return ok_no_snap(json_ok("{\"ok\":true,\"authorized\":true}"))
+    }
+
+    // API: Public Gate status (trana.public:off/on, grants, PoW identities, moderation summary)
+    if method == "GET" && path == "/api/public/status" {
+        let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        authorize(ns.core, g, Right.Health, "", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "public status capability denied"))
+        }
+        let st = build_public_status_resp(ns.public_gate, now_s)
+        return ok_no_snap(json_ok(std.json.encode(st)))
     }
 
     // API: Core state snapshot (back-compat with v1.0)
@@ -739,17 +1545,17 @@ priv fn handle_http_request(
         let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         authorize(ns.core, g, Right.LearnRead, "learn", ns.core.network_id, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "capability required to read state")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "capability required to read state"))
         }
-        return json_ok(std.json.encode(ns.core))
+        return ok_no_snap(json_ok(std.json.encode(ns.core)))
     }
 
-    // API: Full v2.0 Universe snapshot (Core + PublicGate + Governance + Marketplace + CID + Gossip)
+    // API: Full v2.1 Universe snapshot (Core + PublicGate + Governance + Marketplace + CID + Gossip)
     if method == "GET" && path == "/api/universe" {
         let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         authorize(ns.core, g, Right.LearnRead, "learn", ns.core.network_id, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "capability required to read universe")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "capability required to read universe"))
         }
         let resp = FullUniverseResp {
             ok: true,
@@ -760,13 +1566,7 @@ priv fn handle_http_request(
             cid_store: ns.cid_store.clone(),
             gossip: ns.gossip.clone(),
         }
-        return json_ok(std.json.encode(resp))
-    }
-
-    // API: Live Rust cells bridge
-    if method == "GET" && path == "/api/rust-cells" {
-        let bridged = bridge_rust_cells()
-        return json_ok(std.json.encode(bridged))
+        return ok_no_snap(json_ok(std.json.encode(resp)))
     }
 
     // API: Pluggable Open-Source Feed Ranker
@@ -783,13 +1583,45 @@ priv fn handle_http_request(
             learner_level: 1,
         }
         let ranked = rank_feed_items(mode, cands, ctx)
-        return json_ok(std.json.encode(ranked))
+        return ok_no_snap(json_ok(std.json.encode(ranked)))
     }
 
-    // API: Gossip cursor pull (replaces Cloudflare D1 polling)
+    // API: Gossip cursor pull (?since=<u64>&limit=<u64>, replaces Cloudflare D1 polling)
     if method == "GET" && path == "/api/gossip/pull" {
-        let delta = pull_since_cursor(ns.gossip, 0, 50)
-        return json_ok(std.json.encode(delta))
+        let since_s = parse_query_param(raw_path, "since")
+        let limit_s = parse_query_param(raw_path, "limit")
+        let since: u64 = if since_s.is_empty() {
+            0
+        } else {
+            std.num.parse_u64(since_s) catch {
+                std.Malformed { .. } => 0,
+                std.Overflow { .. } => 0,
+            }
+        }
+        let limit: u64 = if limit_s.is_empty() {
+            50
+        } else {
+            std.num.parse_u64(limit_s) catch {
+                std.Malformed { .. } => 50,
+                std.Overflow { .. } => 50,
+            }
+        }
+        let delta = pull_since_cursor(ns.gossip, since, limit)
+        return ok_no_snap(json_ok(std.json.encode(delta)))
+    }
+
+    // POST /api/gossip/apply — Capability-gated cursor gossip delta ingestion
+    if method == "POST" && path == "/api/gossip/apply" {
+        let req = std.json.decode<ApplyGossipApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid gossip delta json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let applied = apply_gossip_delta_authorized(ns.core, mut ns.gossip, g, req.delta, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "gossip apply denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(applied)), move snap)
     }
 
     // API: Export federation bundle
@@ -797,353 +1629,648 @@ priv fn handle_http_request(
         let gid = if hdr_grant_id.is_empty() { "g-root-cenet" } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let bundle = export_federation_bundle(ns.core, g, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "federation capability denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "federation capability denied"))
         }
-        return json_ok(std.json.encode(bundle))
+        return ok_no_snap(json_ok(std.json.encode(bundle)))
     }
 
-    // API: Verifiable Cryptographic Tally for first or requested proposal
+    // API: Verifiable Cryptographic Tally (?proposal_id=<id> or defaults to first proposal)
     if method == "GET" && path == "/api/governance/tally" {
         let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         if ns.governance.proposals.is_empty() {
-            return json_err("404 Not Found", "ProposalNotFound", "no proposals yet")
+            return ok_no_snap(json_err("404 Not Found", "ProposalNotFound", "no proposals yet"))
         }
-        let pid = ns.governance.proposals[0].proposal_id.clone()
+        let req_pid = parse_query_param(raw_path, "proposal_id")
+        let pid = if req_pid.is_empty() { ns.governance.proposals[0].proposal_id.clone() } else { req_pid }
         let tally = compute_verifiable_tally(ns.core, ns.governance, g, pid, now_s) catch {
-            e => return json_err("403 Forbidden", gov_err_name(e), "tally computation failed")
+            e => return ok_no_snap(json_err("403 Forbidden", gov_err_name(e), "tally computation failed"))
         }
-        return json_ok(std.json.encode(tally))
+        return ok_no_snap(json_ok(std.json.encode(tally)))
     }
 
     // POST /api/public/switch — trana.public:off / on kill switch
     if method == "POST" && path == "/api/public/switch" {
         let req = std.json.decode<PublicSwitchReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid public switch json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid public switch json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let enabled = set_public_switch(mut ns.public_gate, g, req.enabled, req.reason, now_s) catch {
-            e => return json_err("403 Forbidden", public_gate_err_name(e), "public switch denied")
+            e => return ok_no_snap(json_err("403 Forbidden", public_gate_err_name(e), "public switch denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(PublicSwitchResp { ok: true, public_enabled: enabled, reason: req.reason }))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(PublicSwitchResp { ok: true, public_enabled: enabled, reason: req.reason })), move snap)
     }
 
     // POST /api/pow/challenge — Issue 2s browser PoW challenge
     if method == "POST" && path == "/api/pow/challenge" {
         let req = std.json.decode<PowChallengeReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid pow challenge json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid pow challenge json"))
         }
-        let ch = issue_pow_challenge(mut ns.public_gate, req.client_addr, req.difficulty_bits, now_s) catch {
-            e => return json_err("403 Forbidden", public_gate_err_name(e), "pow challenge failed")
+        let addr = if req.client_addr.trim().is_empty() { "browser-ce-scale" } else { req.client_addr.trim() }
+        let ch = issue_pow_challenge(mut ns.public_gate, addr, req.difficulty_bits, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", public_gate_err_name(e), "pow challenge failed"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(ch))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(ch)), move snap)
+    }
+
+    // POST /api/pow/register — Browser Ed25519 + PoW sovereign identity creation
+    if method == "POST" && path == "/api/pow/register" {
+        let req = std.json.decode<PowRegisterReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid pow register json"))
+        }
+        let addr = if req.client_addr.trim().is_empty() { "browser-ce-scale" } else { req.client_addr.trim() }
+        let ident = register_browser_identity(mut ns.public_gate, req.handle, req.pubkey_ed25519, addr, req.solution, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", public_gate_err_name(e), "pow registration denied"))
+        }
+        // Mint scoped starter CapGrant + Account in core so browser PoW identity works seamlessly across all ops
+        let starter = CapGrant {
+            grant_id: ident.grant_id.clone(),
+            issuer: "trana.pow.onboarding",
+            subject: ident.identity_id.clone(),
+            rights: [
+                Right.Health,
+                Right.ChatRead,
+                Right.ChatPost,
+                Right.RoomCreate,
+                Right.MediaRead,
+                Right.MediaPublish,
+                Right.StreamBroadcast,
+                Right.LearnRead,
+                Right.LearnPublish,
+                Right.KindlyAsk,
+                Right.ForemanBuild,
+                Right.TrustVouch,
+                Right.GrantDelegate,
+                Right.GrantRevoke,
+            ],
+            allowed_spaces: ["global", "learn", "games", "business", "ce-net", ident.handle.clone()],
+            allowed_networks: [ns.core.network_id.clone(), "ce-net-main", "family-learn-mesh", "open-community-forks"],
+            expires_at_s: now_s + 31536000,
+            revoked: false,
+        }
+        ns.core.grants.push(starter.clone())
+        let pk_prefix = if ident.pubkey_ed25519.len() >= 12 { ident.pubkey_ed25519[0..12].clone() } else { ident.pubkey_ed25519.clone() }
+        let has_acct = false
+        for a in ns.core.accounts {
+            if a.account_id == ident.identity_id {
+                has_acct = true
+            }
+        }
+        if !has_acct {
+            ns.core.accounts.push(Account {
+                account_id: ident.identity_id.clone(),
+                handle: ident.handle.clone(),
+                display_name: "${ident.handle} (Ed25519 PoW)",
+                role: AccountRole.Learner,
+                pubkey_hint: "ed25519:$pk_prefix",
+                home_network: ns.core.network_id.clone(),
+                bio: "Sovereign browser Ed25519 + Proof-of-Work identity on ce://trana",
+                interests: ["learn", "games", "ce-net"],
+                starter_grant_id: ident.grant_id.clone(),
+                trust_score: 10,
+                created_at_s: now_s,
+            })
+        }
+        let lim = limits_for_tier(IdentityTrustTier.NewIdentity)
+        let resp = PowRegisterResp {
+            ok: true,
+            identity: move ident,
+            starter_grant: move starter,
+            limits: lim,
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/moderation/flag — Community 3-flag auto-hide (Established identities only)
+    if method == "POST" && path == "/api/moderation/flag" {
+        let req = std.json.decode<FlagContentApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid flag json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g_opt = find_grant_by_id(ns.core, gid)
+        authorize(ns.core, g_opt, Right.ChatPost, "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "flag capability denied"))
+        }
+        let .Some(g) = g_opt else {
+            return ok_no_snap(json_err("403 Forbidden", "MissingGrant", "flag capability denied"))
+        }
+        let flagger_id = if !req.flagger_identity_id.trim().is_empty() && (grant_has_right(g, Right.Admin) || req.flagger_identity_id.trim() == g.subject) {
+            req.flagger_identity_id.trim()
+        } else {
+            g.subject.clone()
+        }
+        let res = flag_content(mut ns.public_gate, flagger_id, req.content_id, req.reason, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", public_gate_err_name(e), "community flag rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(res)), move snap)
+    }
+
+    // POST /api/moderation/remove — Moderator permanent PublicTombstone removal
+    if method == "POST" && path == "/api/moderation/remove" {
+        let req = std.json.decode<RemoveContentApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid moderation remove json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let tomb = moderate_remove_content(mut ns.public_gate, g, req.content_id, req.reason, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", public_gate_err_name(e), "moderation removal denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(tomb)), move snap)
+    }
+
+    // POST /api/governance/proposal — Create new governance proposal in any VotingMode
+    if method == "POST" && path == "/api/governance/proposal" {
+        let req = std.json.decode<CreateProposalApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid proposal json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let prop = create_proposal(
+            ns.core,
+            mut ns.governance,
+            g,
+            req.title,
+            req.description,
+            req.topic,
+            req.space,
+            req.thread_id,
+            req.doc_cid,
+            req.mode,
+            move req.options,
+            req.credit_budget,
+            req.budget_usd_cents,
+            .None,
+            now_s + 2592000,
+            now_s,
+        ) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", gov_err_name(e), "proposal rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(prop)), move snap)
     }
 
     // POST /api/governance/ballot — Cast verifiable cryptographic ballot
     if method == "POST" && path == "/api/governance/ballot" {
         let req = std.json.decode<CastBallotApiReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid ballot json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid ballot json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let b = cast_ballot(ns.core, mut ns.governance, g, req.proposal_id, req.choice, move req.rankings, req.weight, req.reasoning, now_s) catch {
-            e => return json_err("403 Forbidden", gov_err_name(e), "ballot rejected")
+            e => return ok_no_snap(json_err("403 Forbidden", gov_err_name(e), "ballot rejected"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(b))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(b)), move snap)
     }
 
     // POST /api/governance/delegate — Liquid democracy delegation (cycle-checked)
     if method == "POST" && path == "/api/governance/delegate" {
         let req = std.json.decode<DelegateVoteApiReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid delegation json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid delegation json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let d = delegate_vote(ns.core, mut ns.governance, g, req.delegatee, req.topic, req.space, now_s) catch {
-            e => return json_err("403 Forbidden", gov_err_name(e), "delegation rejected")
+            e => return ok_no_snap(json_err("403 Forbidden", gov_err_name(e), "delegation rejected"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(d))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(d)), move snap)
     }
 
     // POST /api/marketplace/list — In-thread social marketplace listing
     if method == "POST" && path == "/api/marketplace/list" {
         let req = std.json.decode<CreateListingApiReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid listing json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid listing json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let l = create_listing(ns.core, mut ns.marketplace, g, req.kind, req.title, req.description, req.thread_id, "post-live", req.asset_cid, req.space, req.price_cents, req.currency, req.external_payout, 500, now_s) catch {
-            e => return json_err("403 Forbidden", market_err_name(e), "listing rejected")
+            e => return ok_no_snap(json_err("403 Forbidden", market_err_name(e), "listing rejected"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(l))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(l)), move snap)
+    }
+
+    // POST /api/marketplace/bid — Competitive micro-factory / GPU bid
+    if method == "POST" && path == "/api/marketplace/bid" {
+        let req = std.json.decode<PlaceBidApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid bid json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let b = place_factory_bid(ns.core, mut ns.marketplace, g, req.listing_id, req.price_cents, req.turnaround_hours, req.capability_proof, req.notes, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", market_err_name(e), "bid rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(b)), move snap)
+    }
+
+    // POST /api/marketplace/escrow/fund — Fund capability-gated escrow contract
+    if method == "POST" && path == "/api/marketplace/escrow/fund" {
+        let req = std.json.decode<FundEscrowApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid escrow fund json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let e = fund_escrow(ns.core, mut ns.marketplace, g, req.listing_id, req.bid_id, req.provider_account, req.amount_cents, now_s) catch {
+            err => return ok_no_snap(json_err("403 Forbidden", market_err_name(err), "escrow fund rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(e)), move snap)
+    }
+
+    // POST /api/marketplace/escrow/deliver — Provider submits delivery proof CID
+    if method == "POST" && path == "/api/marketplace/escrow/deliver" {
+        let req = std.json.decode<DeliverEscrowApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid escrow deliver json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let e = submit_delivery(ns.core, mut ns.marketplace, g, req.escrow_id, req.delivery_cid, req.delivery_notes, now_s) catch {
+            err => return ok_no_snap(json_err("403 Forbidden", market_err_name(err), "delivery submission rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(e)), move snap)
     }
 
     // POST /api/marketplace/escrow/release — Tests fail-closed passkey lock on external payouts
     if method == "POST" && path == "/api/marketplace/escrow/release" {
         let req = std.json.decode<ReleaseEscrowApiReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid escrow release json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid escrow release json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let e = verify_and_release_escrow(ns.core, mut ns.marketplace, g, req.escrow_id, req.owner_passkey_signed, req.owner_passkey_id, now_s) catch {
-            err => return json_err("403 Forbidden", market_err_name(err), "escrow release blocked")
+            err => return ok_no_snap(json_err("403 Forbidden", market_err_name(err), "escrow release blocked"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(e))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(e)), move snap)
     }
 
     // POST /api/cid — Content-addressed rich object store + gossip append
     if method == "POST" && path == "/api/cid" {
         let req = std.json.decode<PutCidApiReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid cid json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid cid json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let obj = put_rich_object_authorized(ns.core, mut ns.cid_store, g, req.kind, req.title, default_mime_for_kind(req.kind), req.space, req.body, move req.tags, [], now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "cid put denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "cid put denied"))
         }
         let _ = append_gossip_event(mut ns.gossip, GossipEventKind.RichObjectPut, req.space, obj.cid, "{\"op\":\"cid_put\"}", now_s) catch {
             _ => empty_gossip_event(now_s)
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(obj))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(obj)), move snap)
     }
 
     // POST /api/accounts
     if method == "POST" && path == "/api/accounts" {
         let req = std.json.decode<CreateAccountReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid account json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid account json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else if !hdr_grant_id.is_empty() { hdr_grant_id } else { "g-public-onboarding" }
         let g = find_grant_by_id(ns.core, gid)
         let resp = create_account(mut ns.core, g, req.handle, req.display_name, req.role, req.bio, move req.interests, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "account creation denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "account creation denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(resp))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
     }
 
     // POST /api/rooms
     if method == "POST" && path == "/api/rooms" {
         let req = std.json.decode<CreateRoomReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid room json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid room json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let r = create_room(mut ns.core, g, req.name, req.space, req.kind, req.topic, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "room creation denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "room creation denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(r))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(r)), move snap)
     }
 
     // POST /api/messages
     if method == "POST" && path == "/api/messages" {
         let req = std.json.decode<PostMessageReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid message json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid message json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let m = post_message(mut ns.core, g, req.room_id, req.space, req.text, req.reply_to, req.media_cid, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "message post denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "message post denied"))
         }
         let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MessagePosted, m.space, m.msg_id, "{\"op\":\"msg\"}", now_s) catch {
             _ => empty_gossip_event(now_s)
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(m))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(m)), move snap)
     }
 
     // POST /api/media
     if method == "POST" && path == "/api/media" {
         let req = std.json.decode<PublishMediaReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid media json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid media json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let m = publish_media(mut ns.core, g, req.kind, req.title, req.description, req.space, req.duration_s, req.stream_url, move req.tags, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "media publish denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "media publish denied"))
         }
         let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MediaPublished, m.space, m.cid, "{\"op\":\"media\"}", now_s) catch {
             _ => empty_gossip_event(now_s)
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(m))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(m)), move snap)
     }
 
     // POST /api/learn
     if method == "POST" && path == "/api/learn" {
         let req = std.json.decode<PublishLearnReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid learn card json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid learn card json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let c = publish_learn_card(mut ns.core, g, req.topic, req.title, req.difficulty, req.summary, req.core_idea, req.project_challenge, req.duration_min, move req.tags, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "learn card publish denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "learn card publish denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(c))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(c)), move snap)
     }
 
     // POST /api/learn/progress
     if method == "POST" && path == "/api/learn/progress" {
         let req = std.json.decode<LearnProgressReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid progress json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid progress json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let p = record_learn_progress(mut ns.core, g, req.card_id, req.completed, req.notes, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "progress update denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "progress update denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(p))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(p)), move snap)
     }
 
     // POST /api/kindly/ask
     if method == "POST" && path == "/api/kindly/ask" {
         let req = std.json.decode<KindlyAskReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid kindly ask json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid kindly ask json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let t = ask_kindly_mentor(mut ns.core, g, req.topic, req.question, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "kindly mentor capability denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "kindly mentor capability denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(t))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(t)), move snap)
     }
 
     // POST /api/dreams
     if method == "POST" && path == "/api/dreams" {
         let req = std.json.decode<CreateDreamReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid dream json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid dream json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let d = create_dream_project(mut ns.core, g, req.title, req.kind, req.vision, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "foreman dream capability denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "foreman dream capability denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(d))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(d)), move snap)
     }
 
     // POST /api/trust/vouch
     if method == "POST" && path == "/api/trust/vouch" {
         let req = std.json.decode<VouchReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid vouch json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid vouch json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let v = vouch_trust(mut ns.core, g, req.to_account, req.scope, req.weight, req.reason, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "trust vouch denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "trust vouch denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(v))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(v)), move snap)
     }
 
     // POST /api/grants/delegate
     if method == "POST" && path == "/api/grants/delegate" {
         let req = std.json.decode<DelegateReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid delegate json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid delegate json"))
         }
         let gid = if !req.caller_grant_id.is_empty() { req.caller_grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let issued = delegate_grant(mut ns.core, g, req.new_grant_id, req.grantee, move req.rights, move req.allowed_spaces, move req.allowed_networks, now_s + req.ttl_s, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "capability delegation denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "capability delegation denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(issued))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(issued)), move snap)
     }
 
     // POST /api/grants/revoke
     if method == "POST" && path == "/api/grants/revoke" {
         let req = std.json.decode<RevokeReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid revoke json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid revoke json"))
         }
         let gid = if !req.caller_grant_id.is_empty() { req.caller_grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let ok = revoke_grant(mut ns.core, g, req.target_grant_id.clone(), now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "capability revoke denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "capability revoke denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(RevokeOkResp { ok: true, revoked: ok, target_grant_id: req.target_grant_id }))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(RevokeOkResp { ok: true, revoked: ok, target_grant_id: req.target_grant_id })), move snap)
     }
 
     // POST /api/networks
     if method == "POST" && path == "/api/networks" {
         let req = std.json.decode<RegisterNetworkReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid network json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid network json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let n = register_network(mut ns.core, g, req.network_id, req.name, req.ce_uri, req.trust_level, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "network registration denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "network registration denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(n))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(n)), move snap)
     }
 
     // POST /api/federation/import
     if method == "POST" && path == "/api/federation/import" {
         let req = std.json.decode<ImportBundleReq>(body) catch {
-            std.json.Bad { .. } => return json_err("400 Bad Request", "BadJson", "invalid bundle json")
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid bundle json"))
         }
         let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
         let g = find_grant_by_id(ns.core, gid)
         let res = import_federation_bundle(mut ns.core, g, req.bundle, now_s) catch {
-            e => return json_err("403 Forbidden", err_name(e), "federation import denied")
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "federation import denied"))
         }
-        save_node_file(state_path, ns)
-        return json_ok(std.json.encode(res))
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(res)), move snap)
     }
 
-    json_err("404 Not Found", "NotFound", "unknown route $path")
+    ok_no_snap(json_err("404 Not Found", "NotFound", "unknown route $path"))
 }
 
-/// Pure Blood HTTP/1.1 Server bound strictly to 127.0.0.1:<port> with full Content-Length framing.
+/// Pure HTTP API + path-guard dispatcher for deterministic Blood VM unit tests (zero host effects).
+pub fn dispatch_http_for_test(
+    mut ns: TranaNodeState,
+    raw_req: str,
+    now_s: u64,
+) -> str {
+    if check_cinema_path_guard(raw_req) is .Some(denied) {
+        return denied.to_str() catch { _ => "" }
+    }
+    let out = handle_stateful_api_request(mut ns, raw_req, now_s)
+    out.response.to_str() catch { _ => "" }
+}
+
+priv fn run_http_worker(
+    move rx: std.sync.Receiver<std.os.Fd>,
+    move shared_state: std.sync.Shared<std.sync.Mutex<ServerBox>>,
+    move repl_sink: std.sync.Sink<str>,
+    web_dir: str,
+    cinema_dir: str,
+    state_path: str,
+) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    loop (handled: u64 = 0) {
+        let conn = rx.recv() catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+        let raw = read_full_http_request(conn, mut buf)
+        if !raw.is_empty() {
+            if try_handle_lockfree_request(web_dir, cinema_dir, raw) is .Some(resp) {
+                std.sys.Net.send(conn, resp.view_of()) catch {
+                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: static socket send error")
+                }
+            } else {
+                let outcome = std.sync.Shared.with_mutex(shared_state) { mut sbox =>
+                    sbox.req_tick += 1
+                    let ts = now_secs(sbox.req_tick)
+                    let out = handle_stateful_api_request(mut sbox.ns, raw, ts)
+                    if out.snapshot_json is .Some(snap) {
+                        write_snapshot_file(state_path, snap.clone())
+                    }
+                    out
+                }
+                if outcome.snapshot_json is .Some(snap) {
+                    let _ = repl_sink.try_send(move snap)
+                }
+                std.sys.Net.send(conn, outcome.response.view_of()) catch {
+                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: api socket send error")
+                }
+            }
+        }
+        std.sys.Net.close_quiet(move conn)
+        continue(handled + 1)
+    }
+    std.sync.Receiver.release(move rx)
+    std.sync.Shared.release_mutex(move shared_state)
+    std.sync.Sink.release(move repl_sink)
+}
+
+/// Concurrent Multi-Connection Pure Blood HTTP/1.1 Server bound strictly to 127.0.0.1:<port>.
+/// Uses PoolTasks + 16 concurrent worker threads + lock-free static/cinema binary serving +
+/// dedicated async state.store replication worker for zero head-of-line blocking and zero timeouts.
 pub fn serve_http(
     port: u16,
     web_dir: str,
     data_dir: str,
     node_id: str,
     network_id: str,
-) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    cinema_dir_arg: str,
+) -> u8 needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks } {
     let tick: u64 = 1
     let ns = load_or_seed_node(data_dir, node_id, network_id, now_secs(tick))
     let state_path = std.path.join(data_dir, "trana-node-v2.json")
+    let resolved_cinema = resolve_cinema_dir(web_dir, cinema_dir_arg)
+
     let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: port }
-    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 128 }
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 256 }
     let listener = std.sys.Net.listen(addr, opts) catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("trana-blood: failed to bind 127.0.0.1:$port")
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.0.0 listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir)")
-    let buf = std.bytes.Bytes.with_capacity(65536)
-    loop (req_tick: u64 = 2) {
-        if req_tick == 0 {
-            break
-        }
-        let conn = std.sys.Net.accept(listener) catch {
-            std.sys.IoError { .. } => continue(req_tick + 1)
-        }
-        let raw = read_full_http_request(conn, mut buf)
-        if !raw.is_empty() {
-            let resp = handle_http_request(mut ns, web_dir, state_path, raw, now_secs(req_tick))
-            std.sys.Net.send(conn, resp.view_of()) catch {
-                std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: socket send error")
+    std.sys.Stdio.eprintln("trana-blood v2.1.0 concurrent (16 workers) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+
+    let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
+    let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)
+    let conn_sink = conn_ch.sink()
+    let repl_sink = repl_ch.sink()
+    let shared_state = std.sync.Shared.new_mutex(ServerBox { ns: move ns, req_tick: 2 })
+    let repl_node = node_id.clone()
+
+    std.sync.Channel.with_receiver(conn_ch) { conn_rx =>
+        std.sync.Channel.with_receiver(repl_ch) { repl_rx =>
+            scope {
+                let repl_task = fork {
+                    let r_rx = repl_rx.share()
+                    run_state_store_replicator(move r_rx, repl_node.clone())
+                }
+
+                let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+                for _w in 0..16 {
+                    let t = fork {
+                        let w_rx = conn_rx.share()
+                        let w_state = shared_state.share()
+                        let w_repl = repl_sink.share()
+                        run_http_worker(
+                            move w_rx,
+                            move w_state,
+                            move w_repl,
+                            web_dir.clone(),
+                            resolved_cinema.clone(),
+                            state_path.clone(),
+                        )
+                    }
+                    workers.push_linear(move t)
+                }
+
+                loop (accepted: u64 = 1) {
+                    if accepted == 0 {
+                        break
+                    }
+                    let conn = std.sys.Net.accept(listener) catch {
+                        std.sys.IoError { .. } => continue(accepted + 1)
+                    }
+                    match conn_sink.send(move conn) {
+                        .Ok(()) => {},
+                        .Err(.Full { item }) => std.sys.Net.close_quiet(move item),
+                        .Err(.Closed { item }) => {
+                            std.sys.Net.close_quiet(move item)
+                            break
+                        },
+                    }
+                    continue(accepted + 1)
+                }
+
+                std.sync.Sink.close(conn_sink)
+                std.sync.Sink.close(repl_sink)
+                workers.drain_with { move t =>
+                    std.tasks.Task.join_ok(move t)
+                }
+                std.tasks.Task.join_ok(move repl_task)
             }
         }
-        std.sys.Net.close_quiet(move conn)
-        continue(req_tick + 1)
     }
+
+    std.sync.Sink.release(move conn_sink)
+    std.sync.Sink.release(move repl_sink)
+    std.sync.Channel.close_drain(move conn_ch) { move fd => std.sys.Net.close_quiet(move fd) }
+    std.sync.Channel.release(move repl_ch)
+    std.sync.Shared.release_mutex(move shared_state)
     std.sys.Net.close_quiet(move listener)
     0
 }

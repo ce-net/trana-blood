@@ -1,8 +1,8 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@1.0.0",
+  "id": "cell:trana@2.1.0",
   "name": "trana",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "license": "MIT OR Apache-2.0",
   "open_source": true,
   "forkable": true,
@@ -23,7 +23,7 @@
   ],
   "isolation": {
     "mode": "sandboxed-cell",
-    "blood_caps": ["Fs", "Net", "Env", "Stdio", "Clock", "Process"],
+    "blood_caps": ["Fs", "Net", "Env", "Stdio", "Clock", "Process", "Scheduler"],
     "default_deny": true,
     "network": "ce-scale-pqc-and-ce-wire"
   },
@@ -62,6 +62,25 @@
     { "name": "CreateDreamProject", "capability": "trana:foreman.build", "http_method": "POST", "http_path": "/api/dreams" },
     { "name": "DispatchToForeman", "capability": "trana:foreman.build", "http_method": "POST", "http_path": "/api/dreams/foreman" },
     { "name": "RegisterNetwork", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/networks" },
-    { "name": "ImportFederationBundle", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/federation/import" }
+    { "name": "ImportFederationBundle", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/federation/import" },
+    { "name": "PublicStatus", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/status" },
+    { "name": "SetPublicSwitch", "capability": "trana:admin", "http_method": "POST", "http_path": "/api/public/switch" },
+    { "name": "IssuePowChallenge", "capability": "trana:account.create", "http_method": "POST", "http_path": "/api/pow/challenge" },
+    { "name": "RegisterBrowserIdentity", "capability": "trana:account.create", "http_method": "POST", "http_path": "/api/pow/register" },
+    { "name": "FlagContent", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/moderation/flag" },
+    { "name": "RemoveContentTombstone", "capability": "trana:admin", "http_method": "POST", "http_path": "/api/moderation/remove" },
+    { "name": "CreateProposal", "capability": "trana:room.create", "http_method": "POST", "http_path": "/api/governance/proposal" },
+    { "name": "CastBallot", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/governance/ballot" },
+    { "name": "DelegateVote", "capability": "trana:grant.delegate", "http_method": "POST", "http_path": "/api/governance/delegate" },
+    { "name": "ComputeVerifiableTally", "capability": "trana:chat.read", "http_method": "GET", "http_path": "/api/governance/tally" },
+    { "name": "CreateMarketListing", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/marketplace/list" },
+    { "name": "PlaceFactoryBid", "capability": "trana:foreman.build", "http_method": "POST", "http_path": "/api/marketplace/bid" },
+    { "name": "FundEscrow", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/marketplace/escrow/fund" },
+    { "name": "SubmitDelivery", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/marketplace/escrow/deliver" },
+    { "name": "ReleaseEscrow", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/marketplace/escrow/release" },
+    { "name": "PutCidObject", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/cid" },
+    { "name": "RankFeed", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/rank" },
+    { "name": "GossipPull", "capability": "trana:federate.sync", "http_method": "GET", "http_path": "/api/gossip/pull" },
+    { "name": "GossipApply", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/gossip/apply" }
   ]
 }
