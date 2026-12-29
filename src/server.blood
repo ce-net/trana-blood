@@ -358,6 +358,45 @@ pub struct PublicSwitchResp {
 }
 
 @derive(std.Json)
+pub struct EngageApiReq {
+    @std.Json(default)
+    pub grant_id: str,
+    @std.Json(default)
+    pub account_id: str,
+    pub item_id: str,
+    pub action: str,
+}
+
+@derive(std.Json)
+pub struct PublishContentPackApiReq {
+    pub grant_id: str,
+    pub pack_id: str,
+    pub title: str,
+    pub description: str,
+    pub items: Vec<ContentItem>,
+    @std.Json(default)
+    pub quests: Vec<QuestSpec>,
+}
+
+@derive(std.Json)
+pub struct IngestContentPackApiReq {
+    pub grant_id: str,
+    pub pack: ContentPack,
+}
+
+@derive(std.Json)
+pub struct DiscoverFeedResp {
+    pub ok: bool,
+    pub version: str,
+    pub account_id: str,
+    pub profile: LearnerProfile,
+    pub recommended: Vec<RecommendedCard>,
+    pub quests: Vec<QuestSpec>,
+    pub total_items: u64,
+    pub total_packs: u64,
+}
+
+@derive(std.Json)
 pub struct FullUniverseResp {
     pub ok: bool,
     pub state: TranaState,
@@ -366,6 +405,7 @@ pub struct FullUniverseResp {
     pub marketplace: MarketplaceState,
     pub cid_store: CidStore,
     pub gossip: GossipLog,
+    pub content_engine: ContentEngineState,
 }
 
 @derive(std.Json)
@@ -395,8 +435,20 @@ priv struct TranaNodeStateV21 {
     pub gossip: GossipLog,
 }
 
-/// Complete v2.2.0 unified node state combining core Trana + PublicGate + Governance +
-/// Marketplace + CID/Gossip + Scoped Orgs/Groups/Foreman-Feed/Search.
+/// Legacy v2.2.0 disk layout kept for zero-loss automatic migration into v2.3.0.
+@derive(std.Json)
+priv struct TranaNodeStateV22 {
+    pub core: TranaState,
+    pub public_gate: PublicGateState,
+    pub governance: GovernanceState,
+    pub marketplace: MarketplaceState,
+    pub cid_store: CidStore,
+    pub gossip: GossipLog,
+    pub org_groups: OrgGroupsState,
+}
+
+/// Complete v2.3.0 unified node state combining core Trana + PublicGate + Governance +
+/// Marketplace + CID/Gossip + Scoped Orgs/Groups + Distributed Curiosity Content Engine.
 @derive(std.Json)
 pub struct TranaNodeState {
     pub core: TranaState,
@@ -406,6 +458,7 @@ pub struct TranaNodeState {
     pub cid_store: CidStore,
     pub gossip: GossipLog,
     pub org_groups: OrgGroupsState,
+    pub content_engine: ContentEngineState,
 }
 
 priv struct ServerBox {
@@ -837,9 +890,11 @@ pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSta
         cid_store: move cstore,
         gossip: move glog,
         org_groups: empty_org_groups_state(),
+        content_engine: seed_content_engine(network_id, now_s),
     }
     ensure_v21_enhancements(mut ns, now_s)
     ensure_v22_org_groups(mut ns, now_s)
+    ensure_v23_content_engine(mut ns, now_s)
     ns
 }
 
@@ -851,19 +906,49 @@ pub fn ensure_v22_org_groups(mut ns: TranaNodeState, now_s: u64) {
     ensure_default_orgs_and_groups(mut ns.core, mut ns.org_groups, now_s)
 }
 
-/// Decode persisted JSON state supporting zero-loss migration from v2.1.0 -> v2.2.0.
+/// Idempotently upgrade any v2.2 node state with the v2.3.0 Distributed Content & Curiosity Engine
+/// (all 6 real 3D cinema episodes, 6 playable mini-labs, shorts, playable games & Builder Quests).
+pub fn ensure_v23_content_engine(mut ns: TranaNodeState, now_s: u64) {
+    ns.core.version = "2.3.0"
+    if ns.content_engine.items.is_empty() {
+        ns.content_engine = seed_content_engine(ns.core.network_id.clone(), now_s)
+    }
+}
+
+/// Decode persisted JSON state supporting zero-loss migration from v2.1.0 / v2.2.0 -> v2.3.0.
 pub fn decode_node_state_with_migration(
     raw: str,
     node_id: str,
     network_id: str,
     now_s: u64,
 ) -> TranaNodeState {
-    let v22_res = try std.json.decode<TranaNodeState>(raw)
-    match v22_res {
+    let v23_res = try std.json.decode<TranaNodeState>(raw)
+    match v23_res {
         .Ok(decoded) => {
             ensure_v21_enhancements(mut decoded, now_s)
             ensure_v22_org_groups(mut decoded, now_s)
+            ensure_v23_content_engine(mut decoded, now_s)
             return decoded
+        },
+        .Err(_) => {},
+    }
+    let v22_res = try std.json.decode<TranaNodeStateV22>(raw)
+    match v22_res {
+        .Ok(v22) => {
+            let upgraded = TranaNodeState {
+                core: move v22.core,
+                public_gate: move v22.public_gate,
+                governance: move v22.governance,
+                marketplace: move v22.marketplace,
+                cid_store: move v22.cid_store,
+                gossip: move v22.gossip,
+                org_groups: move v22.org_groups,
+                content_engine: seed_content_engine(network_id, now_s),
+            }
+            ensure_v21_enhancements(mut upgraded, now_s)
+            ensure_v22_org_groups(mut upgraded, now_s)
+            ensure_v23_content_engine(mut upgraded, now_s)
+            return upgraded
         },
         .Err(_) => {},
     }
@@ -878,9 +963,11 @@ pub fn decode_node_state_with_migration(
                 cid_store: move v21.cid_store,
                 gossip: move v21.gossip,
                 org_groups: empty_org_groups_state(),
+                content_engine: seed_content_engine(network_id, now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
+            ensure_v23_content_engine(mut upgraded, now_s)
             return upgraded
         },
         .Err(_) => {},
@@ -1167,7 +1254,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.3.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1291,7 +1378,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.2.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.3.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1618,6 +1705,12 @@ priv fn try_handle_static_request(
         if path == "/styles.css" {
             return .Some(serve_static_file(web_dir, "styles.css", "text/css; charset=utf-8", is_head))
         }
+        if path == "/feed_labs.js" || path == "/assets/feed_labs.js" {
+            return .Some(serve_static_file(web_dir, "feed_labs.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/feed_labs.css" || path == "/assets/feed_labs.css" {
+            return .Some(serve_static_file(web_dir, "feed_labs.css", "text/css; charset=utf-8", is_head))
+        }
         if path == "/vision" {
             return .Some(serve_static_file(web_dir, "vision.md", "text/markdown; charset=utf-8", is_head))
         }
@@ -1882,6 +1975,121 @@ priv fn handle_stateful_api_request(
         return ok_no_snap(json_ok(std.json.encode(feed)))
     }
 
+    // API: Transparent Curiosity Recommender (`GET /api/public/discover` & `GET /api/feed/for-you`)
+    if method == "GET" && (path == "/api/public/discover" || path == "/api/feed/for-you") {
+        let acct_q = parse_query_param(raw_path, "account")
+        let fmt_q = parse_query_param(raw_path, "format")
+        let topic_q = parse_query_param(raw_path, "topic")
+        let lim_s = parse_query_param(raw_path, "limit")
+        let acct_id = if acct_q.is_empty() { "guest" } else { acct_q }
+        let lim: u64 = if lim_s.is_empty() {
+            24
+        } else {
+            std.num.parse_u64(lim_s) catch {
+                std.Malformed { .. } => 24,
+                std.Overflow { .. } => 24,
+            }
+        }
+        let prof = match find_learner_profile(ns.content_engine, acct_id) {
+            .Some(p) => p,
+            .None => LearnerProfile {
+                account_id: acct_id.clone(),
+                xp: 0,
+                level: 1,
+                rank_title: rank_for_xp(0),
+                streak_days: 1,
+                last_active_day: now_s / 86400,
+                completed_items: [],
+                solved_labs: [],
+                liked_items: [],
+                saved_items: [],
+                skipped_items: [],
+                completed_quests: [],
+                topic_stats: [],
+            },
+        }
+        let recs = recommend_for_learner(ns.content_engine, acct_id, fmt_q, topic_q, lim, now_s)
+        let resp = DiscoverFeedResp {
+            ok: true,
+            version: ns.core.version.clone(),
+            account_id: acct_id,
+            profile: move prof,
+            recommended: move recs,
+            quests: ns.content_engine.quests.clone(),
+            total_items: ns.content_engine.items.len(),
+            total_packs: ns.content_engine.packs.len(),
+        }
+        return ok_no_snap(json_ok(std.json.encode(resp)))
+    }
+
+    // API: List Distributed ContentPacks (`GET /api/feed/packs`)
+    if method == "GET" && path == "/api/feed/packs" {
+        return ok_no_snap(json_ok(std.json.encode(ns.content_engine.packs)))
+    }
+
+    // POST /api/feed/engage — Record learner engagement, award XP, unlock quests & personalize feed
+    if method == "POST" && path == "/api/feed/engage" {
+        let req = std.json.decode<EngageApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid engage json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else if !hdr_grant_id.is_empty() { hdr_grant_id } else { "g-public-onboarding" }
+        let g = find_grant_by_id(ns.core, gid)
+        authorize(ns.core, g, Right.LearnRead, "learn", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "engagement capability denied"))
+        }
+        let act_opt = parse_engage_action(req.action)
+        let .Some(act) = act_opt else {
+            return ok_no_snap(json_err("400 Bad Request", "InvalidInput", "unknown engage action"))
+        }
+        let eff_acct = if !req.account_id.is_empty() {
+            req.account_id.clone()
+        } else {
+            match g {
+                .Some(gr) => gr.subject.clone(),
+                .None => "guest",
+            }
+        }
+        let rcpt = record_engagement(mut ns.content_engine, eff_acct, req.item_id, act, now_s) catch {
+            e => return ok_no_snap(json_err("400 Bad Request", err_name(e), "engagement failed"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.LearnCardPublished, "learn", req.item_id, "{\"op\":\"engage\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(rcpt)), move snap)
+    }
+
+    // POST /api/feed/packs/publish — Publish a BLAKE3-verified distributed ContentPack
+    if method == "POST" && path == "/api/feed/packs/publish" {
+        let req = std.json.decode<PublishContentPackApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content pack json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let pack = publish_content_pack(ns.core, mut ns.content_engine, g, req.pack_id, req.title, req.description, move req.items, move req.quests, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "content pack publish denied"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MediaPublished, "global", pack.pack_cid, "{\"op\":\"content_pack\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(pack)), move snap)
+    }
+
+    // POST /api/feed/packs/ingest — Ingest & verify a peer network ContentPack (fail-closed BLAKE3 + cap)
+    if method == "POST" && path == "/api/feed/packs/ingest" {
+        let req = std.json.decode<IngestContentPackApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid pack ingest json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let res = ingest_content_pack(ns.core, mut ns.content_engine, g, req.pack, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "content pack ingest denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(res)), move snap)
+    }
+
     // API: Core state snapshot (back-compat with v1.0)
     if method == "GET" && path == "/api/state" {
         let gid = if hdr_grant_id.is_empty() { "g-public-onboarding" } else { hdr_grant_id }
@@ -1907,6 +2115,7 @@ priv fn handle_stateful_api_request(
             marketplace: ns.marketplace.clone(),
             cid_store: ns.cid_store.clone(),
             gossip: ns.gossip.clone(),
+            content_engine: ns.content_engine.clone(),
         }
         return ok_no_snap(json_ok(std.json.encode(resp)))
     }
@@ -2677,9 +2886,10 @@ priv fn handle_stateful_api_request(
         }
     }
 
-    // GET /api/search (?q=&group=&org=&space=&kind=&author=&limit=) — Scoped Pluggable Search API
+    // GET /api/search (?q=&group=&org=&space=&kind=&author=&limit=&grant_id=) — Auth-Aware BM25F Search (`search.blood`)
     if method == "GET" && path == "/api/search" {
-        let g: Option<CapGrant> = if hdr_grant_id.is_empty() { .None } else { find_grant_by_id(ns.core, hdr_grant_id) }
+        let q_gid = parse_query_param(raw_path, "grant_id")
+        let eff_gid = if !hdr_grant_id.is_empty() { hdr_grant_id } else { q_gid }
         let q = parse_query_param(raw_path, "q")
         let grp = parse_query_param(raw_path, "group")
         let org = parse_query_param(raw_path, "org")
@@ -2687,8 +2897,29 @@ priv fn handle_stateful_api_request(
         let kind = parse_query_param(raw_path, "kind")
         let author = parse_query_param(raw_path, "author")
         let limit = parse_query_u64(raw_path, "limit", 25)
-        let resp = search_trana(ns.core, ns.org_groups, ns.cid_store, g, q, grp, org, sp, kind, author, limit, now_s) catch {
-            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "scoped capability denied for /api/search"))
+        let resp = search_trana_auth(ns, eff_gid, q, kind, sp, grp, org, author, limit, now_s) catch {
+            e => {
+                let err_body = make_search_error_resp(e, q, "scoped capability denied for /api/search")
+                return ok_no_snap(build_http_response(search_err_http_status(e), "application/json; charset=utf-8", std.json.encode(err_body)))
+            }
+        }
+        return ok_no_snap(json_ok(std.json.encode(resp)))
+    }
+
+    // POST /api/search — JSON body Auth-Aware BM25F Search (`search.blood`)
+    if method == "POST" && path == "/api/search" {
+        let req = std.json.decode<TranaSearchReq>(body) catch {
+            std.json.Bad { .. } => {
+                let err_body = make_search_error_resp(SearchError.InvalidInput, "", "invalid search json")
+                return ok_no_snap(build_http_response("400 Bad Request", "application/json; charset=utf-8", std.json.encode(err_body)))
+            }
+        }
+        let eff_gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let resp = search_trana_auth(ns, eff_gid, req.q, req.kind, req.space, req.group, req.org, req.author, req.limit, now_s) catch {
+            e => {
+                let err_body = make_search_error_resp(e, req.q, "scoped capability denied for /api/search")
+                return ok_no_snap(build_http_response(search_err_http_status(e), "application/json; charset=utf-8", std.json.encode(err_body)))
+            }
         }
         return ok_no_snap(json_ok(std.json.encode(resp)))
     }
@@ -2806,7 +3037,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.2.0 concurrent (16 workers + cached rust-cells + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.3.0 concurrent (16 workers + curiosity content engine + 6 cinema + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)

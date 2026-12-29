@@ -1466,7 +1466,302 @@
     };
   }
 
+  // =========================================================================
+  // v2.3.0 Distributed Curiosity Feed, Builder XP/Quests, 6 3D Cinema & Labs
+  // =========================================================================
+  let discoverData = null;
+  let discoverFormatFilter = '';
+  let activeFeaturedLab = 'voxel-physics';
+  let localProfile = JSON.parse(localStorage.getItem('trana.builder.profile') || 'null') || {
+    xp: 0, level: 1, rank_title: 'Curious Explorer', streak_days: 1, completed_quests: [], solved_labs: [], liked_items: [],
+  };
+
+  function rankForXpClient(xp) {
+    if (xp >= 1500) return ['Mesh Architect', 6];
+    if (xp >= 1000) return ['Young Founder', 5];
+    if (xp >= 650) return ['Game Maker', 4];
+    if (xp >= 350) return ['3D World Builder', 3];
+    if (xp >= 150) return ['Lab Tinkerer', 2];
+    return ['Curious Explorer', 1];
+  }
+
+  function updateBuilderHud(profile, quests) {
+    const p = profile && typeof profile.xp === 'number' && profile.xp >= (localProfile.xp || 0) ? profile : localProfile;
+    const [rankTitle, level] = rankForXpClient(p.xp || 0);
+    const thresholds = [0, 150, 350, 650, 1000, 1500, 2500];
+    const lo = thresholds[Math.min(level - 1, thresholds.length - 2)];
+    const hi = thresholds[Math.min(level, thresholds.length - 1)];
+    const pct = Math.max(8, Math.min(100, Math.round(((p.xp - lo) / Math.max(1, hi - lo)) * 100)));
+    if ($('hud-rank')) $('hud-rank').textContent = `${p.rank_title || rankTitle} · Lv ${p.level || level}`;
+    if ($('hud-xp')) $('hud-xp').textContent = `${p.xp || 0} XP`;
+    if ($('hud-xp-fill')) $('hud-xp-fill').style.width = `${pct}%`;
+    if ($('hud-streak')) $('hud-streak').textContent = `🔥 ${p.streak_days || 1}d streak`;
+    const doneSet = new Set([...(p.completed_quests || []), ...(localProfile.completed_quests || [])]);
+    if ($('quest-strip') && Array.isArray(quests)) {
+      $('quest-strip').innerHTML = quests.map((q) => {
+        const done = doneSet.has(q.quest_id);
+        return `<span class="chip ${done ? 'active' : ''}" title="${esc(q.hook)}">${done ? '✓' : '🎯'} ${esc(q.title)} (+${q.xp_bonus} XP)</span>`;
+      }).join('');
+    }
+  }
+
+  async function recordFeedEngagement(itemId, action, fallbackXp = 20) {
+    const acct = session.account_id || 'guest';
+    const { status, json } = await api('/api/feed/engage', 'POST', {
+      grant_id: session.grant_id || 'g-public-onboarding',
+      account_id: acct,
+      item_id: itemId,
+      action,
+    });
+    if (status === 200 && json && json.ok) {
+      localProfile.xp = Math.max(localProfile.xp || 0, json.total_xp || 0);
+      localProfile.level = json.level || localProfile.level;
+      localProfile.rank_title = json.rank_title || localProfile.rank_title;
+      if (Array.isArray(json.completed_quest_ids)) {
+        localProfile.completed_quests = Array.from(new Set([...(localProfile.completed_quests || []), ...json.completed_quest_ids]));
+      }
+      localStorage.setItem('trana.builder.profile', JSON.stringify(localProfile));
+      if (json.xp_earned > 0) {
+        toast(`+${json.xp_earned} XP${json.leveled_up ? ` · LEVEL UP: ${json.rank_title}!` : ''}`);
+      }
+      await loadDiscoverFeed();
+      return json;
+    }
+    // Public unauthenticated fallback: preserve local XP progression cleanly
+    if (action === 'SolveLab' || action === 'Complete' || action === 'Like') {
+      const key = `${action}:${itemId}`;
+      localProfile._seen = localProfile._seen || [];
+      if (!localProfile._seen.includes(key)) {
+        localProfile._seen.push(key);
+        localProfile.xp = (localProfile.xp || 0) + (action === 'Like' ? 5 : fallbackXp);
+        const [rt, lv] = rankForXpClient(localProfile.xp);
+        localProfile.rank_title = rt;
+        localProfile.level = lv;
+        localStorage.setItem('trana.builder.profile', JSON.stringify(localProfile));
+        updateBuilderHud(localProfile, discoverData && discoverData.quests);
+        toast(`+${action === 'Like' ? 5 : fallbackXp} XP (${rt}) · Create a 5s account to sync across devices!`);
+      }
+    }
+    return null;
+  }
+
+  function jumpToKindlyWithPrompt(topic, promptText) {
+    setTab('learn');
+    if ($('kindly-topic')) $('kindly-topic').value = topic || 'Build Games';
+    if ($('kindly-q')) {
+      $('kindly-q').value = promptText || 'Help me turn this into a real game or business!';
+      $('kindly-q').focus();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function jumpToForemanDream(title, kind, vision) {
+    setTab('learn');
+    if ($('dream-title')) $('dream-title').value = title || '';
+    if ($('dream-kind') && kind) $('dream-kind').value = kind;
+    if ($('dream-vision')) $('dream-vision').value = vision || '';
+    const form = $('dream-form');
+    if (form) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function mountFeaturedLab(labId) {
+    activeFeaturedLab = labId || 'voxel-physics';
+    const stage = $('featured-lab-stage');
+    if (!stage || !window.TranaLabs) return;
+    document.querySelectorAll('#lab-switcher .chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.labPick === activeFeaturedLab);
+    });
+    const meta = window.TranaLabs.getById(activeFeaturedLab);
+    if (meta && $('featured-lab-heading')) $('featured-lab-heading').textContent = meta.title;
+    window.TranaLabs.mount(stage, activeFeaturedLab, {
+      onSolve: (xp, summary) => {
+        toast(`🏆 ${summary} (+${xp} XP)`);
+        recordFeedEngagement(`lab-${activeFeaturedLab}`, 'SolveLab', xp);
+      },
+      onAskKindly: (topic, prompt) => jumpToKindlyWithPrompt(topic, prompt),
+      onBuildForeman: (title, kind, vision) => jumpToForemanDream(title, kind, vision),
+    });
+  }
+
+  function renderCinemaPosterShelf(items) {
+    const shelf = $('cinema-poster-shelf');
+    if (!shelf) return;
+    const films = (items || []).filter((it) => it.format === 'Cinema3D');
+    const list = films.length ? films : (window.TranaLabs ? window.TranaLabs.cinemaCatalog().map((c) => ({
+      item_id: 'cinema-' + c.code,
+      title: c.title,
+      hook_line: c.hook || c.description,
+      thumbnail_url: c.thumbnail,
+      player_url: c.player,
+      duration_s: c.runtime_seconds,
+      xp_reward: 95,
+      chapters: c.chapters || [],
+    })) : []);
+    shelf.innerHTML = list.map((f) => {
+      const thumb = (f.thumbnail_url || '').replace(/^\//, './');
+      const mins = Math.max(1, Math.round((f.duration_s || 900) / 60));
+      const chCount = (f.chapters || []).length;
+      return `
+        <article class="cinema-poster-card" data-open-cinema="${esc(f.item_id)}">
+          <div class="cinema-poster-media">
+            <img src="${esc(thumb)}" alt="${esc(f.title)}" loading="lazy">
+            <span class="cinema-play-pill">▶ 3D THEATER · ${mins}m</span>
+            <span class="cinema-xp-pill mono">+${f.xp_reward || 90} XP</span>
+          </div>
+          <div class="cinema-poster-body">
+            <h3>${esc(f.title)}</h3>
+            <p class="muted sm">${esc(f.hook_line || f.description || '')}</p>
+            <div class="mono sm muted">${chCount} chapters · Interactive Three.js + Audio</div>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  function renderDiscoverCards(recs) {
+    const grid = $('discover-feed-grid');
+    if (!grid) return;
+    if (!Array.isArray(recs) || !recs.length) {
+      grid.innerHTML = '<div class="muted sm">No matching items in this filter yet.</div>';
+      return;
+    }
+    grid.innerHTML = recs.map((rc) => {
+      const it = rc.item;
+      const thumb = (it.thumbnail_url || '').replace(/^\//, './');
+      const isLab = it.format === 'PlayableLab' && it.lab_id;
+      const isCinema = it.format === 'Cinema3D';
+      return `
+        <article class="card">
+          ${thumb ? `<img class="cinema-thumb" src="${esc(thumb)}" alt="${esc(it.title)}" loading="lazy" style="width:100%;height:160px;object-fit:cover;border-radius:4px">` : ''}
+          <div class="card-meta">
+            <span class="pill pill-amber mono">${esc(it.format)}</span>
+            <span class="pill pill-green mono">+${it.xp_reward} XP</span>
+            ${rc.exploration_pick ? '<span class="pill mono">✨ Discovery Pick</span>' : ''}
+          </div>
+          <h3>${esc(it.title)}</h3>
+          <p class="sm"><strong>${esc(it.hook_line)}</strong></p>
+          <p class="muted sm">${esc(it.description)}</p>
+          <div class="code-box mono sm">Why: ${esc(rc.why_recommended)}</div>
+          <div class="btn-row">
+            ${isLab ? `<button class="btn btn-amber btn-sm" type="button" data-play-lab="${esc(it.lab_id)}">🎮 Play Live Lab</button>` : ''}
+            ${isCinema ? `<button class="btn btn-amber btn-sm" type="button" data-open-cinema="${esc(it.item_id)}">▶ Watch 3D Film</button>` : ''}
+            ${!isLab && !isCinema ? `<button class="btn btn-amber btn-sm" type="button" data-complete-item="${esc(it.item_id)}">✓ Complete (+${it.xp_reward} XP)</button>` : ''}
+            <button class="btn btn-ghost btn-sm" type="button" data-engage-like="${esc(it.item_id)}">♥ ${it.likes}</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-engage-skip="${esc(it.item_id)}">⏭ Skip</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-kindly-item="${esc(it.title)}">🤖 Kindly</button>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  function renderVerticalShortsSnap(recs) {
+    const host = $('shorts-feed');
+    if (!host || !Array.isArray(recs) || !recs.length) return;
+    const picks = recs.filter((r) => ['PlayableLab', 'VisualShort', 'Cinema3D', 'PlayableGame'].includes(r.item.format)).slice(0, 12);
+    if (!picks.length) return;
+    host.className = 'snap-feed';
+    host.innerHTML = picks.map((rc, idx) => {
+      const it = rc.item;
+      const thumb = (it.thumbnail_url || '').replace(/^\//, './');
+      const isLab = it.format === 'PlayableLab' && it.lab_id;
+      return `
+        <article class="snap-card" data-snap-idx="${idx}">
+          <div class="snap-stage" ${thumb ? `style="background-image:linear-gradient(180deg,rgba(7,8,7,0.35),rgba(7,8,7,0.92)),url('${esc(thumb)}');background-size:cover;background-position:center"` : ''}>
+            <div class="card-meta">
+              <span class="pill pill-amber mono">${esc(it.format)} · ${esc(it.space)}</span>
+              <span class="pill pill-green mono">+${it.xp_reward} XP</span>
+            </div>
+            <div>
+              <h2>${esc(it.title)}</h2>
+              <p class="lede" style="color:#eef0ec">${esc(it.hook_line)}</p>
+              <p class="sm" style="color:#cbd2c8">${esc(it.description)}</p>
+              <div class="mono sm" style="color:var(--amber);margin-top:6px">Why: ${esc(rc.why_recommended)}</div>
+            </div>
+            <div class="btn-row">
+              ${isLab ? `<button class="btn btn-amber" type="button" data-play-lab="${esc(it.lab_id)}">🎮 Play 60 FPS Lab Now</button>` : ''}
+              ${it.format === 'Cinema3D' ? `<button class="btn btn-amber" type="button" data-open-cinema="${esc(it.item_id)}">▶ Watch 3D Cinema</button>` : ''}
+              <button class="btn btn-ghost" type="button" data-engage-like="${esc(it.item_id)}">♥ ${it.likes}</button>
+              <button class="btn btn-ghost" type="button" data-kindly-item="${esc(it.title)}">🤖 Ask Kindly</button>
+              <button class="btn btn-ghost" type="button" data-build-item="${esc(it.title)}">🚀 Build With Foreman</button>
+            </div>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  async function loadDiscoverFeed() {
+    const acct = encodeURIComponent(session.account_id || 'guest');
+    const fmt = encodeURIComponent(discoverFormatFilter || '');
+    const { status, json } = await api(`/api/public/discover?account=${acct}&format=${fmt}&limit=24`);
+    if (status === 200 && json && json.ok) {
+      discoverData = json;
+      updateBuilderHud(json.profile, json.quests);
+      const allItems = (json.recommended || []).map((r) => r.item);
+      if (!discoverFormatFilter) renderCinemaPosterShelf(allItems);
+      renderDiscoverCards(json.recommended || []);
+      if (!discoverFormatFilter) renderVerticalShortsSnap(json.recommended || []);
+    }
+  }
+
+  document.addEventListener('click', (ev) => {
+    const labPick = ev.target.closest('[data-lab-pick]');
+    if (labPick) { mountFeaturedLab(labPick.dataset.labPick); return; }
+
+    const playLab = ev.target.closest('[data-play-lab]');
+    if (playLab) {
+      setTab('discover');
+      mountFeaturedLab(playLab.dataset.playLab);
+      const p = $('featured-lab-panel');
+      if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    const dfmt = ev.target.closest('[data-dfmt]');
+    if (dfmt) {
+      discoverFormatFilter = dfmt.dataset.dfmt || '';
+      document.querySelectorAll('#discover-filters .chip').forEach((c) => c.classList.toggle('active', c === dfmt));
+      loadDiscoverFeed();
+      return;
+    }
+
+    const openCin = ev.target.closest('[data-open-cinema]');
+    if (openCin && window.TranaLabs) {
+      const id = openCin.dataset.openCinema;
+      const found = ((discoverData && discoverData.recommended) || []).map((r) => r.item).find((x) => x.item_id === id);
+      const code = id.replace(/^cinema-/, '');
+      window.TranaLabs.openCinemaTheater(found || code, {
+        onComplete: (ep, xp) => recordFeedEngagement(id, 'Complete', xp || 95),
+        onAskKindly: (topic, prompt) => jumpToKindlyWithPrompt(topic, prompt),
+      });
+      return;
+    }
+
+    const likeBtn = ev.target.closest('[data-engage-like]');
+    if (likeBtn) { recordFeedEngagement(likeBtn.dataset.engageLike, 'Like', 10); return; }
+
+    const skipBtn = ev.target.closest('[data-engage-skip]');
+    if (skipBtn) { toast('Got it — tuning your feed!'); recordFeedEngagement(skipBtn.dataset.engageSkip, 'Skip', 0); return; }
+
+    const compBtn = ev.target.closest('[data-complete-item]');
+    if (compBtn) { recordFeedEngagement(compBtn.dataset.completeItem, 'Complete', 45); return; }
+
+    const kBtn = ev.target.closest('[data-kindly-item]');
+    if (kBtn) { jumpToKindlyWithPrompt('Build Games', `Explain "${kBtn.dataset.kindlyItem}" in a super fun way and help me build something inspired by it!`); return; }
+
+    const bBtn = ev.target.closest('[data-build-item]');
+    if (bBtn) { jumpToForemanDream(bBtn.dataset.buildItem, 'Game', `Inspired by "${bBtn.dataset.buildItem}" on Trana — build a playable prototype on ce://!`); return; }
+  });
+
+  if ($('btn-sfx-toggle') && window.TranaLabs) {
+    $('btn-sfx-toggle').onclick = () => {
+      const next = !window.TranaLabs.isMuted();
+      window.TranaLabs.setMuted(next);
+      $('btn-sfx-toggle').textContent = next ? '🔇 SFX Off' : '🔊 SFX On';
+    };
+  }
+
   refresh();
+  loadDiscoverFeed();
+  mountFeaturedLab('voxel-physics');
   if (window.location.pathname.startsWith('/groups/')) {
     const slug = decodeURIComponent(window.location.pathname.slice('/groups/'.length).split('/')[0] || 'foreman-feed');
     if ($('scoped-group-select')) $('scoped-group-select').value = slug;

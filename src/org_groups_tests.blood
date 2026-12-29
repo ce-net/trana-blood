@@ -64,10 +64,15 @@ test "v22_fail_closed_401_and_403_on_foreman_feed_orgs_groups_and_search" {
     assert(r_post_anon.contains("401 Unauthorized"))
     assert(r_post_anon.contains("MissingGrant"))
 
-    let r_search_anon = dispatch_http_for_test(mut ns, "GET /api/search?q=91718 HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 6)
-    assert(r_search_anon.contains("401 Unauthorized"))
-    assert(r_search_anon.contains("MissingGrant"))
-    assert(!r_search_anon.contains("Blood-native"))
+    let r_search_anon_grp = dispatch_http_for_test(mut ns, "GET /api/search?q=91718&group=foreman-feed HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 6)
+    assert(r_search_anon_grp.contains("401 Unauthorized"))
+    assert(r_search_anon_grp.contains("MissingGrant"))
+    assert(!r_search_anon_grp.contains("Blood-native"))
+
+    let r_search_anon_pub = dispatch_http_for_test(mut ns, "GET /api/search?q=91718 HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 6)
+    assert(r_search_anon_pub.contains("200 OK"))
+    assert(r_search_anon_pub.contains("\"total_hits\":0"))
+    assert(!r_search_anon_pub.contains("Blood-native"))
 
     let r_idx_anon = dispatch_http_for_test(mut ns, "GET /api/search/index?since_cursor=0 HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 7)
     assert(r_idx_anon.contains("401 Unauthorized"))
@@ -267,7 +272,7 @@ test "v22_zero_loss_migration_from_v21_state_preserves_sibling_rooms_and_grants"
 
     // Migrate via `decode_node_state_with_migration`
     let migrated = decode_node_state_with_migration(v21_json, "debian", "ce-net-main", now + 10)
-    assert(migrated.core.version == "2.2.0")
+    assert(migrated.core.version == "2.3.0")
     assert(find_grant_by_id(migrated.core, "g-cf-bots-trana").is_some())
     assert(find_grant_by_id(migrated.core, "g-foreman-feed-read").is_some())
     assert(find_group(migrated.org_groups, "foreman-feed").is_some())

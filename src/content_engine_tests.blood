@@ -1,0 +1,797 @@
+namespace trana
+
+// =============================================================================
+// Comprehensive Blood VM Test Suite for `src/content_engine.blood`
+// Covers:
+// 1. Seeded catalog completeness (all 6 real 3D cinema episodes 07..12 with exact
+//    URLs/durations/chapter counts, all 6 playable mini-labs, 3 shorts, 3 games,
+//    1 live card, 5 builder quests, and valid BLAKE3 item CIDs).
+// 2. Transparent curiosity recommender personalization after engagement,
+//    exploration_pick anti-filter-bubble surfacing, skip demotion, completed-item
+//    demotion, format/topic filters, and honest why_recommended strings.
+// 3. XP / Level / Rank progression (all 6 ranks), daily streak progression,
+//    automatic Quest completion + bonus XP, and strict anti-farming protection
+//    on repeated Complete / SolveLab / Like / Save / Quest triggers.
+// 4. Distributed ContentPack BLAKE3 signing & verification: rejects 1-byte
+//    tamper fail-closed, ingests valid remote peer pack cleanly, idempotently
+//    deduplicates on re-ingest (0 duplicates), enforces fail-closed capability
+//    grants (missing, wrong right, revoked, expired, out-of-scope network/space),
+//    and verifies JSON round-trip serialization.
+// =============================================================================
+
+priv fn ce_test_find_card_pos(cards: Vec<RecommendedCard>, item_id: str) -> Option<u64> {
+    let n = cards.len()
+    for i in 0..n {
+        if cards[i].item.item_id == item_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+test "ce_seeded_catalog_contains_all_six_cinema_episodes_six_labs_shorts_games_and_quests" {
+    let now: u64 = 1798502400
+    let eng = seed_content_engine("ce-net-main", now)
+
+    // 6 Cinema3D + 6 PlayableLab + 3 VisualShort + 3 PlayableGame + 1 LiveStreamCard = 19 items
+    assert(eng.items.len() == 19)
+    assert(eng.quests.len() == 5)
+    assert(eng.total_engagements == 0)
+
+    // Verify all 6 real 3D Cinema episodes (07..12) match trana-video-stage/site/videos.json
+    let cinemas = list_content_items(eng, "Cinema3D", "")
+    assert(cinemas.len() == 6)
+
+    let .Some(c07) = find_content_item(eng, "cinema-07") else {
+        assert(false)
+        return
+    }
+    assert(c07.format == ContentFormat.Cinema3D)
+    assert(c07.player_url == "/cinema/07/Live.html")
+    assert(c07.thumbnail_url == "/cinema/07/07.jpg")
+    assert(c07.duration_s == 865)
+    assert(c07.chapters.len() == 5)
+    assert(c07.xp_reward == 90)
+    assert(c07.cid.starts_with("cid:item-"))
+    assert(c07.cid.len() == 73)
+
+    let .Some(c08) = find_content_item(eng, "cinema-08") else {
+        assert(false)
+        return
+    }
+    assert(c08.player_url == "/cinema/08/Live.html")
+    assert(c08.thumbnail_url == "/cinema/08/08.jpg")
+    assert(c08.duration_s == 973)
+    assert(c08.chapters.len() == 6)
+    assert(c08.xp_reward == 100)
+
+    let .Some(c09) = find_content_item(eng, "cinema-09") else {
+        assert(false)
+        return
+    }
+    assert(c09.player_url == "/cinema/09/Live.html")
+    assert(c09.thumbnail_url == "/cinema/09/09.jpg")
+    assert(c09.duration_s == 759)
+    assert(c09.chapters.len() == 6)
+    assert(c09.xp_reward == 85)
+
+    let .Some(c10) = find_content_item(eng, "cinema-10") else {
+        assert(false)
+        return
+    }
+    assert(c10.player_url == "/cinema/10/Live.html")
+    assert(c10.thumbnail_url == "/cinema/10/10.jpg")
+    assert(c10.duration_s == 971)
+    assert(c10.chapters.len() == 6)
+    assert(c10.xp_reward == 95)
+
+    let .Some(c11) = find_content_item(eng, "cinema-11") else {
+        assert(false)
+        return
+    }
+    assert(c11.player_url == "/cinema/11/Live.html")
+    assert(c11.thumbnail_url == "/cinema/11/11.jpg")
+    assert(c11.duration_s == 812)
+    assert(c11.chapters.len() == 6)
+    assert(c11.xp_reward == 90)
+
+    let .Some(c12) = find_content_item(eng, "cinema-12") else {
+        assert(false)
+        return
+    }
+    assert(c12.player_url == "/cinema/12/Live.html")
+    assert(c12.thumbnail_url == "/cinema/12/12.jpg")
+    assert(c12.duration_s == 1028)
+    assert(c12.chapters.len() == 9)
+    assert(c12.xp_reward == 110)
+
+    // Verify all 6 interactive 60 FPS Playable Mini-Labs with exact lab_ids
+    let labs = list_content_items(eng, "lab", "")
+    assert(labs.len() == 6)
+    let .Some(l1) = find_content_item(eng, "lab-voxel-physics") else { assert(false); return }
+    assert(l1.lab_id == "voxel-physics")
+    let .Some(l2) = find_content_item(eng, "lab-rocket-orbit") else { assert(false); return }
+    assert(l2.lab_id == "rocket-orbit")
+    let .Some(l3) = find_content_item(eng, "lab-robot-pwm") else { assert(false); return }
+    assert(l3.lab_id == "robot-pwm")
+    let .Some(l4) = find_content_item(eng, "lab-weekend-biz") else { assert(false); return }
+    assert(l4.lab_id == "weekend-biz")
+    let .Some(l5) = find_content_item(eng, "lab-ai-gradient") else { assert(false); return }
+    assert(l5.lab_id == "ai-gradient")
+    let .Some(l6) = find_content_item(eng, "lab-planet-gravity") else { assert(false); return }
+    assert(l6.lab_id == "planet-gravity")
+
+    // Verify 3 Visual Shorts & 3 Playable ce-net Games
+    let shorts = list_content_items(eng, "short", "")
+    assert(shorts.len() == 3)
+    let games = list_content_items(eng, "game", "")
+    assert(games.len() == 3)
+    assert(find_content_item(eng, "game-everbrick-3d").is_some())
+    assert(find_content_item(eng, "game-ridgeworks").is_some())
+    assert(find_content_item(eng, "game-the-dungeon").is_some())
+}
+
+test "ce_curiosity_recommender_personalizes_surfaces_exploration_picks_and_demotes_skips" {
+    let now: u64 = 1798502400
+    let eng = seed_content_engine("ce-net-main", now)
+    let learner = "acct:little-brother"
+
+    // Cold start recommendation returns deterministic ordered cards with honest explanations
+    let cold_cards = recommend_for_learner(eng, learner, "", "", 0, now)
+    assert(cold_cards.len() == 19)
+    for c in cold_cards {
+        assert(!c.why_recommended.is_empty())
+        assert(!c.already_completed)
+    }
+
+    // Learner solves `lab-rocket-orbit` (space, physics, rockets, engineering) and likes `cinema-08` (space, energy, physics)
+    let _ = record_engagement(mut eng, learner, "lab-rocket-orbit", EngageAction.SolveLab, now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = record_engagement(mut eng, learner, "cinema-08", EngageAction.Like, now + 20) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    // Learner skips `cinema-09`
+    let _ = record_engagement(mut eng, learner, "cinema-09", EngageAction.Skip, now + 30) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    let warm_cards = recommend_for_learner(eng, learner, "", "", 0, now + 40)
+    assert(warm_cards.len() == 19)
+
+    // 1. Top personalized recommendations MUST prioritize uncompleted space+physics content (`cinema-12`, `cinema-08`, `lab-planet-gravity`)
+    let top_item = warm_cards[0].item.item_id
+    assert(top_item == "cinema-12" || top_item == "cinema-08" || top_item == "lab-planet-gravity")
+    assert(warm_cards[0].why_recommended.contains("Matches your interest"))
+    assert(!warm_cards[0].exploration_pick)
+    assert(!warm_cards[0].already_completed)
+
+    // 2. High-craft untried-topic items (like `lab-weekend-biz`: business/founder/money/strategy)
+    // MUST be flagged `exploration_pick: true` with honest curiosity explanation!
+    let found_explore = false
+    for card in warm_cards {
+        if card.item.item_id == "lab-weekend-biz" {
+            assert(card.exploration_pick)
+            assert(card.why_recommended.contains("Curiosity exploration pick"))
+            assert(card.why_recommended.contains("untried topic"))
+            found_explore = true
+        }
+    }
+    assert(found_explore)
+
+    // 3. Completed item (`lab-rocket-orbit`) is marked `already_completed: true` and pushed below fresh uncompleted items
+    let .Some(orbit_pos) = ce_test_find_card_pos(warm_cards, "lab-rocket-orbit") else {
+        assert(false)
+        return
+    }
+    let .Some(planet_pos) = ce_test_find_card_pos(warm_cards, "lab-planet-gravity") else {
+        assert(false)
+        return
+    }
+    assert(warm_cards[orbit_pos].already_completed)
+    assert(warm_cards[orbit_pos].why_recommended.contains("Already completed"))
+    assert(orbit_pos > planet_pos)
+
+    // 4. Skipped item (`cinema-09`) is pushed all the way to the bottom (below even completed items!)
+    let .Some(skip_pos) = ce_test_find_card_pos(warm_cards, "cinema-09") else {
+        assert(false)
+        return
+    }
+    assert(skip_pos == warm_cards.len() - 1)
+    assert(warm_cards[skip_pos].why_recommended.contains("Previously skipped"))
+    assert(warm_cards[skip_pos].score < warm_cards[orbit_pos].score)
+
+    // 5. Filtering by format + limit works deterministically
+    let top_two_labs = recommend_for_learner(eng, learner, "PlayableLab", "", 2, now + 50)
+    assert(top_two_labs.len() == 2)
+    assert(top_two_labs[0].item.format == ContentFormat.PlayableLab)
+    assert(top_two_labs[1].item.format == ContentFormat.PlayableLab)
+    assert(top_two_labs[0].score >= top_two_labs[1].score)
+
+    // 6. Filtering by topic works case-insensitively
+    let biz_cards = recommend_for_learner(eng, learner, "", "BUSINESS", 5, now + 60)
+    assert(biz_cards.len() >= 2)
+    for bc in biz_cards {
+        assert(bc.item.space == "business" || vec_has_str(bc.item.topics, "business"))
+    }
+}
+
+test "ce_xp_levels_ranks_quests_streaks_and_anti_farming_protection" {
+    let now: u64 = 1798502400
+    let eng = seed_content_engine("ce-net-main", now)
+    let acct = "acct:builder-kid"
+
+    // Verify all 6 rank titles and level thresholds
+    assert(level_for_xp(0) == 1)
+    assert(rank_for_xp(0) == "Curious Explorer")
+    assert(level_for_xp(100) == 2)
+    assert(rank_for_xp(100) == "Lab Tinkerer")
+    assert(level_for_xp(250) == 3)
+    assert(rank_for_xp(250) == "3D World Builder")
+    assert(level_for_xp(500) == 4)
+    assert(rank_for_xp(500) == "Game Maker")
+    assert(level_for_xp(850) == 5)
+    assert(rank_for_xp(850) == "Young Founder")
+    assert(level_for_xp(1300) == 6)
+    assert(rank_for_xp(1300) == "Mesh Architect")
+    assert(level_for_xp(1650) == 7)
+    assert(rank_for_xp(1650) == "Mesh Architect")
+
+    // Step 1: Solve `lab-voxel-physics` (80 XP) -> auto-completes `quest-voxel-smasher` (+60 XP) = 140 XP -> Level 2 ("Lab Tinkerer")!
+    let r1 = record_engagement(mut eng, acct, "lab-voxel-physics", EngageAction.SolveLab, now) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r1.ok)
+    assert(r1.xp_earned == 140)
+    assert(r1.total_xp == 140)
+    assert(r1.level == 2)
+    assert(r1.rank_title == "Lab Tinkerer")
+    assert(r1.leveled_up)
+    assert(r1.completed_quest_ids.len() == 1)
+    assert(r1.completed_quest_ids[0] == "quest-voxel-smasher")
+    let completions_after_first = r1.new_completions
+
+    // Step 2: Anti-farming check! Repeated SolveLab AND Complete on the SAME item MUST grant 0 XP, 0 extra completions, 0 duplicate quests!
+    let r1_dup = record_engagement(mut eng, acct, "lab-voxel-physics", EngageAction.SolveLab, now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r1_dup.xp_earned == 0)
+    assert(r1_dup.total_xp == 140)
+    assert(!r1_dup.leveled_up)
+    assert(r1_dup.completed_quest_ids.is_empty())
+    assert(r1_dup.new_completions == completions_after_first)
+
+    let r1_complete_dup = record_engagement(mut eng, acct, "lab-voxel-physics", EngageAction.Complete, now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r1_complete_dup.xp_earned == 0)
+    assert(r1_complete_dup.total_xp == 140)
+    assert(r1_complete_dup.new_completions == completions_after_first)
+
+    // Step 3: Next day (now + 86400): complete `cinema-07` (90 XP) -> auto-completes `quest-first-cinema` (+50 XP) = +140 XP -> total 280 XP -> Level 3 ("3D World Builder"), streak = 2!
+    let r2 = record_engagement(mut eng, acct, "cinema-07", EngageAction.Complete, now + 86400) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r2.xp_earned == 140)
+    assert(r2.total_xp == 280)
+    assert(r2.level == 3)
+    assert(r2.rank_title == "3D World Builder")
+    assert(r2.leveled_up)
+    assert(r2.completed_quest_ids.len() == 1)
+    assert(r2.completed_quest_ids[0] == "quest-first-cinema")
+
+    // Repeat Complete on `cinema-07` MUST grant 0 XP!
+    let r2_dup = record_engagement(mut eng, acct, "cinema-07", EngageAction.Complete, now + 86410) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r2_dup.xp_earned == 0)
+    assert(r2_dup.total_xp == 280)
+
+    // Step 4: Day 3 (now + 172800): solve `lab-weekend-biz` (120 XP) + `quest-weekend-founder` (+90 XP) = +210 XP -> total 490 XP, streak = 3
+    let r3 = record_engagement(mut eng, acct, "lab-weekend-biz", EngageAction.SolveLab, now + 172800) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r3.xp_earned == 210)
+    assert(r3.total_xp == 490)
+    assert(r3.completed_quest_ids.len() == 1)
+    assert(r3.completed_quest_ids[0] == "quest-weekend-founder")
+
+    // Step 5: Remix `game-everbrick-3d` (25 XP) + `quest-mesh-remixer` (+80 XP) = +105 XP -> total 595 XP -> Level 4 ("Game Maker")!
+    let r4 = record_engagement(mut eng, acct, "game-everbrick-3d", EngageAction.Remix, now + 172810) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r4.xp_earned == 105)
+    assert(r4.total_xp == 595)
+    assert(r4.level == 4)
+    assert(r4.rank_title == "Game Maker")
+    assert(r4.leveled_up)
+    assert(r4.completed_quest_ids.len() == 1)
+    assert(r4.completed_quest_ids[0] == "quest-mesh-remixer")
+
+    // Verify Like anti-farming (second Like adds 0 likes and 0 XP)
+    let lk1 = record_engagement(mut eng, acct, "cinema-12", EngageAction.Like, now + 172820) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let likes_after_1 = lk1.new_likes
+    assert(lk1.xp_earned == 5)
+    let lk2 = record_engagement(mut eng, acct, "cinema-12", EngageAction.Like, now + 172830) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(lk2.xp_earned == 0)
+    assert(lk2.new_likes == likes_after_1)
+
+    // Verify profile streak & state
+    let .Some(prof) = find_learner_profile(eng, acct) else {
+        assert(false)
+        return
+    }
+    assert(prof.streak_days == 3)
+    assert(prof.completed_quests.len() == 4)
+    assert(prof.solved_labs.len() == 2)
+    assert(prof.completed_items.len() == 3)
+
+    // Error cases fail closed
+    let bad_item = try record_engagement(mut eng, acct, "does-not-exist", EngageAction.View, now + 172840)
+    assert(bad_item.is_err())
+    let bad_acct = try record_engagement(mut eng, "   ", "cinema-07", EngageAction.View, now + 172840)
+    assert(bad_acct.is_err())
+}
+
+test "ce_distributed_content_pack_blake3_tamper_rejection_idempotency_and_cap_gates" {
+    let now: u64 = 1798502400
+
+    // Two distinct federated Trana nodes on different peer networks
+    let st_peer = seed_universe("school-node-1", "school-makers-eu", now)
+    let eng_peer = seed_content_engine("school-makers-eu", now)
+
+    let st_local = seed_universe("debian", "ce-net-main", now)
+    let eng_local = seed_content_engine("ce-net-main", now)
+
+    let publish_grant = CapGrant {
+        grant_id: "g-school-publisher",
+        issuer: "school-makers-eu:root",
+        subject: "acct:teacher-anna",
+        rights: [Right.MediaPublish],
+        allowed_spaces: ["learn", "robotics"],
+        allowed_networks: ["school-makers-eu"],
+        expires_at_s: now + 86400,
+        revoked: false,
+    }
+    let read_only_grant = CapGrant {
+        grant_id: "g-readonly",
+        issuer: "ce-net:root",
+        subject: "acct:viewer",
+        rights: [Right.MediaRead, Right.LearnRead],
+        allowed_spaces: ["*"],
+        allowed_networks: ["*"],
+        expires_at_s: now + 86400,
+        revoked: false,
+    }
+    let fed_grant = CapGrant {
+        grant_id: "g-fed-sync",
+        issuer: "ce-net:root",
+        subject: "acct:mesh-sync",
+        rights: [Right.FederateSync],
+        allowed_spaces: ["*"],
+        allowed_networks: ["school-makers-eu", "ce-net-main"],
+        expires_at_s: now + 86400,
+        revoked: false,
+    }
+    let wrong_net_fed_grant = CapGrant {
+        grant_id: "g-fed-wrong-net",
+        issuer: "ce-net:root",
+        subject: "acct:mesh-sync-2",
+        rights: [Right.FederateSync],
+        allowed_spaces: ["*"],
+        allowed_networks: ["other-network-only"],
+        expires_at_s: now + 86400,
+        revoked: false,
+    }
+
+    let remote_item = ContentItem {
+        item_id: "lab-solar-microgrid",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "Build a Solar Microgrid for a Mountain Village",
+        hook_line: "Balance solar panels, battery storage, and winter storms before the village lights go out!",
+        description: "Hands-on renewable power balancing simulator published by the Stockholm Makers School node.",
+        creator: "acct:teacher-anna",
+        space: "learn",
+        network: "school-makers-eu",
+        topics: ["energy", "electronics", "sustainability"],
+        difficulty_level: 2,
+        duration_s: 300,
+        xp_reward: 95,
+        thumbnail_url: "/cinema/08/08.jpg",
+        player_url: "/#lab/solar-microgrid",
+        lab_id: "solar-microgrid",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Wire the solar array" },
+            ContentChapter { start_s: 150, title: "Survive a 3-day storm" },
+        ],
+        likes: 4,
+        completions: 2,
+        views: 20,
+        craft_score: 96,
+        created_at_s: now + 10,
+    }
+    let remote_quest = QuestSpec {
+        quest_id: "quest-solar-keeper",
+        title: "Microgrid Keeper",
+        hook: "Keep the mountain village powered through winter in the Solar Microgrid lab!",
+        target_action: EngageAction.SolveLab,
+        target_topic: "energy",
+        target_item_id: "lab-solar-microgrid",
+        xp_bonus: 70,
+        badge_name: "Clean Grid Engineer",
+    }
+
+    // 1. Fail-closed capability gates on publish_content_pack:
+    // Missing grant -> denied
+    let no_grant_pub = try publish_content_pack(
+        st_peer,
+        mut eng_peer,
+        .None,
+        "pack-solar-01",
+        "Nordic Energy Pack",
+        "Solar microgrid lab + quest",
+        [remote_item.clone()],
+        [remote_quest.clone()],
+        now + 10,
+    )
+    assert(no_grant_pub.is_err())
+
+    // Read-only grant lacking Right.MediaPublish -> denied
+    let wrong_right_pub = try publish_content_pack(
+        st_peer,
+        mut eng_peer,
+        .Some(read_only_grant.clone()),
+        "pack-solar-01",
+        "Nordic Energy Pack",
+        "Solar microgrid lab + quest",
+        [remote_item.clone()],
+        [remote_quest.clone()],
+        now + 10,
+    )
+    assert(wrong_right_pub.is_err())
+
+    // Out-of-scope space on publish_content_pack -> denied fail-closed
+    let private_item = remote_item.clone()
+    private_item.item_id = "lab-private-secret"
+    private_item.space = "private-ops"
+    let wrong_space_pub = try publish_content_pack(
+        st_peer,
+        mut eng_peer,
+        .Some(publish_grant.clone()),
+        "pack-private-01",
+        "Unauthorized Space Pack",
+        "Should fail space scope check",
+        [move private_item],
+        [],
+        now + 15,
+    )
+    assert(wrong_space_pub.is_err())
+
+    // Valid Right.MediaPublish grant -> succeeds with deterministic `cid:pack-<64-hex>`
+    let pack = publish_content_pack(
+        st_peer,
+        mut eng_peer,
+        .Some(publish_grant),
+        "pack-solar-01",
+        "Nordic Energy Pack",
+        "Solar microgrid lab + quest",
+        [remote_item.clone()],
+        [remote_quest.clone()],
+        now + 20,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(pack.pack_cid.starts_with("cid:pack-"))
+    assert(pack.pack_cid.len() == 73)
+    assert(verify_content_pack(pack))
+    assert(pack.items.len() == 1)
+    assert(pack.items[0].cid.starts_with("cid:item-"))
+
+    // 2. Single-byte tamper test: mutate 1 byte inside an item's title ("Mountain" -> "Mountaix")
+    let tampered_item = pack.items[0].clone()
+    tampered_item.title = "Build a Solar Microgrid for a Mountaix Village"
+    let tampered_pack = ContentPack {
+        pack_id: pack.pack_id.clone(),
+        title: pack.title.clone(),
+        description: pack.description.clone(),
+        publisher: pack.publisher.clone(),
+        source_network: pack.source_network.clone(),
+        items: [move tampered_item],
+        quests: pack.quests.clone(),
+        pack_cid: pack.pack_cid.clone(),
+        published_at_s: pack.published_at_s,
+    }
+    assert(!verify_content_pack(tampered_pack))
+
+    // Also test 1-byte tamper inside a quest bonus
+    let tampered_quest = pack.quests[0].clone()
+    tampered_quest.xp_bonus = 71
+    let tampered_quest_pack = ContentPack {
+        pack_id: pack.pack_id.clone(),
+        title: pack.title.clone(),
+        description: pack.description.clone(),
+        publisher: pack.publisher.clone(),
+        source_network: pack.source_network.clone(),
+        items: pack.items.clone(),
+        quests: [move tampered_quest],
+        pack_cid: pack.pack_cid.clone(),
+        published_at_s: pack.published_at_s,
+    }
+    assert(!verify_content_pack(tampered_quest_pack))
+
+    // 3. Local node fail-closed ingest gates:
+    let initial_items = eng_local.items.len()
+    let initial_quests = eng_local.quests.len()
+
+    // Missing grant -> denied
+    let no_grant_ing = try ingest_content_pack(st_local, mut eng_local, .None, pack, now + 30)
+    assert(no_grant_ing.is_err())
+
+    // Wrong right (no Right.FederateSync) -> denied
+    let wrong_right_ing = try ingest_content_pack(st_local, mut eng_local, .Some(read_only_grant), pack, now + 30)
+    assert(wrong_right_ing.is_err())
+
+    // Out-of-scope network grant -> denied
+    let wrong_net_ing = try ingest_content_pack(st_local, mut eng_local, .Some(wrong_net_fed_grant), pack, now + 30)
+    assert(wrong_net_ing.is_err())
+
+    // Tampered pack even with valid Right.FederateSync -> REJECTED FAIL-CLOSED with zero state mutation!
+    let tampered_ing = try ingest_content_pack(st_local, mut eng_local, .Some(fed_grant.clone()), tampered_pack, now + 30)
+    assert(tampered_ing.is_err())
+    assert(eng_local.items.len() == initial_items)
+    assert(eng_local.quests.len() == initial_quests)
+    assert(eng_local.packs.is_empty())
+
+    // Revoked grant -> denied fail-closed
+    let revoked_fed = CapGrant {
+        grant_id: "g-fed-revoked",
+        issuer: "ce-net:root",
+        subject: "acct:mesh-sync",
+        rights: [Right.FederateSync],
+        allowed_spaces: ["*"],
+        allowed_networks: ["*"],
+        expires_at_s: now + 86400,
+        revoked: true,
+    }
+    let revoked_ing = try ingest_content_pack(st_local, mut eng_local, .Some(revoked_fed), pack, now + 30)
+    assert(revoked_ing.is_err())
+
+    // Expired grant -> denied fail-closed
+    let expired_fed = CapGrant {
+        grant_id: "g-fed-expired",
+        issuer: "ce-net:root",
+        subject: "acct:mesh-sync",
+        rights: [Right.FederateSync],
+        allowed_spaces: ["*"],
+        allowed_networks: ["*"],
+        expires_at_s: now + 10,
+        revoked: false,
+    }
+    let expired_ing = try ingest_content_pack(st_local, mut eng_local, .Some(expired_fed), pack, now + 30)
+    assert(expired_ing.is_err())
+
+    // 4. Valid ingest succeeds cleanly!
+    let ing1 = ingest_content_pack(st_local, mut eng_local, .Some(fed_grant.clone()), pack, now + 40) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(ing1.ok)
+    assert(ing1.pack_id == "pack-solar-01")
+    assert(ing1.pack_cid == pack.pack_cid)
+    assert(ing1.added_items == 1)
+    assert(ing1.skipped_duplicates == 0)
+    assert(ing1.added_quests == 1)
+    assert(eng_local.items.len() == initial_items + 1)
+    assert(eng_local.quests.len() == initial_quests + 1)
+    assert(eng_local.packs.len() == 1)
+    assert(find_content_item(eng_local, "lab-solar-microgrid").is_some())
+
+    // 5. Re-ingesting the exact same pack is 100% idempotent (0 added items, 1 skipped duplicate, 0 added quests, 0 duplicate packs)!
+    let ing2 = ingest_content_pack(st_local, mut eng_local, .Some(fed_grant), pack, now + 50) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(ing2.ok)
+    assert(ing2.added_items == 0)
+    assert(ing2.skipped_duplicates == 1)
+    assert(ing2.added_quests == 0)
+    assert(eng_local.items.len() == initial_items + 1)
+    assert(eng_local.quests.len() == initial_quests + 1)
+    assert(eng_local.packs.len() == 1)
+
+    // 6. Verify learner on local node can immediately solve the ingested remote lab and earn the remote quest!
+    let remote_solve = record_engagement(mut eng_local, "acct:leif-bro", "lab-solar-microgrid", EngageAction.SolveLab, now + 60) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(remote_solve.ok)
+    assert(remote_solve.xp_earned == 165)
+    assert(remote_solve.completed_quest_ids.len() == 1)
+    assert(remote_solve.completed_quest_ids[0] == "quest-solar-keeper")
+
+    // 7. JSON round-trip proof for ContentPack (ready for HTTP & gossip transport)
+    let encoded = std.json.encode(pack)
+    let decoded = std.json.decode<ContentPack>(encoded) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(verify_content_pack(decoded))
+    assert(decoded.pack_cid == pack.pack_cid)
+    assert(decoded.items.len() == 1)
+    assert(decoded.quests.len() == 1)
+}
+
+test "ce_skip_recovery_streak_reset_parsers_and_full_state_json_roundtrip" {
+    let now: u64 = 1798502400
+    let eng = seed_content_engine("ce-net-main", now)
+    let acct = "acct:curious-tester"
+
+    // Format and action string parsers round-trip cleanly
+    assert(parse_content_format("Cinema3D") == .Some(ContentFormat.Cinema3D))
+    assert(parse_content_format("playable-lab") == .Some(ContentFormat.PlayableLab))
+    assert(parse_content_format("shorts") == .Some(ContentFormat.VisualShort))
+    assert(parse_content_format("games") == .Some(ContentFormat.PlayableGame))
+    assert(parse_content_format("live") == .Some(ContentFormat.LiveStreamCard))
+    assert(parse_content_format("quest") == .Some(ContentFormat.BuilderQuest))
+    assert(parse_content_format("unknown-fmt").is_none())
+
+    assert(parse_engage_action("view") == .Some(EngageAction.View))
+    assert(parse_engage_action("watch_quarter") == .Some(EngageAction.WatchQuarter))
+    assert(parse_engage_action("complete") == .Some(EngageAction.Complete))
+    assert(parse_engage_action("like") == .Some(EngageAction.Like))
+    assert(parse_engage_action("save") == .Some(EngageAction.Save))
+    assert(parse_engage_action("solve_lab") == .Some(EngageAction.SolveLab))
+    assert(parse_engage_action("remix") == .Some(EngageAction.Remix))
+    assert(parse_engage_action("skip") == .Some(EngageAction.Skip))
+    assert(parse_engage_action("bogus").is_none())
+
+    // Skip `cinema-10`, verify it drops to bottom, then recover by liking it!
+    let _ = record_engagement(mut eng, acct, "cinema-10", EngageAction.Skip, now) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let after_skip = recommend_for_learner(eng, acct, "", "", 0, now + 5)
+    let .Some(pos_skipped) = ce_test_find_card_pos(after_skip, "cinema-10") else {
+        assert(false)
+        return
+    }
+    assert(pos_skipped == after_skip.len() - 1)
+
+    let _ = record_engagement(mut eng, acct, "cinema-10", EngageAction.Like, now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let after_like = recommend_for_learner(eng, acct, "", "", 0, now + 15)
+    let .Some(pos_recovered) = ce_test_find_card_pos(after_like, "cinema-10") else {
+        assert(false)
+        return
+    }
+    assert(pos_recovered < pos_skipped)
+    assert(!after_like[pos_recovered].why_recommended.contains("Previously skipped"))
+
+    // Streak grows on consecutive day (+1 day), then resets to 1 after a multi-day gap (+5 days)
+    let _ = record_engagement(mut eng, acct, "cinema-10", EngageAction.View, now + 86400) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let .Some(p_day2) = find_learner_profile(eng, acct) else { assert(false); return }
+    assert(p_day2.streak_days == 2)
+
+    let _ = record_engagement(mut eng, acct, "cinema-10", EngageAction.Save, now + (86400 * 6)) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let .Some(p_gap) = find_learner_profile(eng, acct) else { assert(false); return }
+    assert(p_gap.streak_days == 1)
+
+    // Full ContentEngineState JSON round-trip
+    let encoded_state = std.json.encode(eng)
+    let decoded_state = std.json.decode<ContentEngineState>(encoded_state) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(decoded_state.items.len() == eng.items.len())
+    assert(decoded_state.quests.len() == eng.quests.len())
+    assert(decoded_state.profiles.len() == 1)
+    assert(decoded_state.total_engagements == eng.total_engagements)
+}
+
+test "ce_http_discover_engage_and_public_feed_zero_grant_leak" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+
+    // 1. Public boot feed includes v2.3.0 content_items & quests, and ZERO grants/secrets
+    let pub_resp = dispatch_http_for_test(mut ns, "GET /api/public/feed HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 1)
+    assert(pub_resp.contains("200 OK"))
+    assert(pub_resp.contains("\"content_items\""))
+    assert(pub_resp.contains("cinema-07"))
+    assert(pub_resp.contains("cinema-12"))
+    assert(pub_resp.contains("lab-voxel-physics"))
+    assert(pub_resp.contains("quest-voxel-smasher"))
+    assert(!pub_resp.contains("g-root-cenet"))
+    assert(!pub_resp.contains("g-public-onboarding"))
+
+    // 2. GET /api/public/discover returns personalized recommendations + profile + quests
+    let disc_resp = dispatch_http_for_test(mut ns, "GET /api/public/discover?account=acct:little-bro&limit=6 HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 2)
+    assert(disc_resp.contains("200 OK"))
+    assert(disc_resp.contains("\"total_items\":19"))
+    assert(disc_resp.contains("\"rank_title\":\"Curious Explorer\""))
+    assert(disc_resp.contains("why_recommended"))
+
+    // 3. POST /api/feed/engage awards XP + completes quest + increments gossip_seq
+    let before_gossip = ns.gossip.events.len()
+    let engage_body = "{\"account_id\":\"acct:little-bro\",\"item_id\":\"lab-voxel-physics\",\"action\":\"solve_lab\",\"grant_id\":\"g-public-onboarding\"}"
+    let eng_resp = dispatch_http_for_test(mut ns, "POST /api/feed/engage HTTP/1.1\r\nHost: ce.local\r\nContent-Type: application/json\r\n\r\n$engage_body", now + 3)
+    assert(eng_resp.contains("200 OK"))
+    assert(eng_resp.contains("\"xp_earned\":140"))
+    assert(eng_resp.contains("\"rank_title\":\"Lab Tinkerer\""))
+    assert(eng_resp.contains("quest-voxel-smasher"))
+    assert(ns.gossip.events.len() == before_gossip + 1)
+
+    // 4. POST /api/feed/packs/ingest without grant fails closed (403 Forbidden)
+    let bad_ingest_body = "{\"grant_id\":\"\",\"pack\":{\"pack_id\":\"p1\",\"title\":\"t\",\"description\":\"d\",\"publisher\":\"x\",\"source_network\":\"ext\",\"items\":[],\"quests\":[],\"pack_cid\":\"cid:pack-fake\",\"published_at_s\":0}}"
+    let bad_resp = dispatch_http_for_test(mut ns, "POST /api/feed/packs/ingest HTTP/1.1\r\nHost: ce.local\r\nContent-Type: application/json\r\n\r\n$bad_ingest_body", now + 4)
+    assert(bad_resp.contains("403 Forbidden"))
+}

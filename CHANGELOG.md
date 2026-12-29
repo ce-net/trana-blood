@@ -2,6 +2,38 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.3.0] - 2026-12-29
+### Added & Upgraded
+- **Pure-Blood Distributed Content & Curiosity Engine (`src/content_engine.blood`, `src/content_engine_tests.blood`):**
+  - Seeds **19 curated interactive items + 5 Builder Quests** across all **6 real interactive 3D Cinema films (`cinema-07`..`cinema-12`, matching exact chapters/artwork/durations)**, **6 playable 60-FPS mini-labs** (`lab-voxel-physics`, `lab-rocket-orbit`, `lab-robot-pwm`, `lab-weekend-biz`, `lab-ai-gradient`, `lab-planet-gravity`), **3 visual shorts**, **3 playable `ce-net` games** (`Everbrick 3D Physics`, `Ridgeworks`, `The Dungeon`), and **1 live studio card**.
+  - **Transparent Open-Source Curiosity Recommender (`GET /api/public/discover`, `GET /api/feed/for-you`):** Zero dark-pattern engagement traps; every card carries an honest `why_recommended` explanation, exploration-bandit surfacing for untried topics, difficulty matching, and immediate skip demotion (with recovery on later Like/Complete).
+  - **Anti-Farming Builder XP, Levels, Ranks, Streaks & Quests (`POST /api/feed/engage`):** 6 progression ranks (`Curious Explorer` -> `Lab Tinkerer` -> `3D World Builder` -> `Game Maker` -> `Young Founder` -> `Mesh Architect`), daily streak tracking, automatic quest completion bonuses, and strict 0-XP anti-farming idempotency on repeated solves/completions/likes.
+  - **BLAKE3-Verified Distributed `ContentPack` Federation (`GET /api/feed/packs`, `POST /api/feed/packs/publish`, `POST /api/feed/packs/ingest`):** Deterministic `cid:pack-<64hex>` hashing over all items & quests with single-byte tamper rejection, fail-closed `Right.MediaPublish` / `Right.FederateSync` capability gates, and idempotent re-ingestion across peer networks.
+- **6 Real 60-FPS Zero-Dependency Playable Mini-Labs & 3D Cinema Theater (`web/feed_labs.js`, `web/feed_labs.css`):**
+  - Built 6 instant-play HiDPI HTML5 Canvas mini-labs with Web Audio SFX + mute + `IntersectionObserver` auto-pause (`voxel-physics` destructible 3D-isometric block & cannon physics, `rocket-orbit` orbital mechanics launch & booster staging, `robot-pwm` servo/PWM control loop tuner, `weekend-biz` 10-day young founder lemonade/3D-print business simulator, `ai-gradient` interactive neural-network gradient descent playground, `planet-gravity` N-body slingshot sandbox) plus a fullscreen dark 3D Cinema Theater Overlay for all 6 episodes (`07`–`12`).
+- **`For You` Default Discovery Hub & TikTok-Style Vertical Snap Shorts/Labs (`web/index.html`, `web/app.js`, `src/server.blood`, `src/voice_public.blood`):**
+  - Added **`For You` (`tab-discover`)** as the default landing tab featuring Builder XP/Rank/Streak HUD, Quest strip, Featured Playable Lab Stage with 6-lab switcher, 6-Film 3D Cinema Poster Shelf (`/cinema/07..12/XX.jpg`), and Curiosity Feed with format filters + Like/Skip/Play/Watch/Kindly/Foreman actions.
+  - Upgraded `Shorts & Labs` to vertical snap-scroll cards while preserving 100% of prior tabs (`learn`, `watch`, `chat`, `networks`, `org_groups`, voice notes).
+  - Served `/assets/feed_labs.js` & `/assets/feed_labs.css` lock-free alongside `/api/public/feed` (`content_items` + `quests`, ZERO grants/private leaks) and `/api/public/discover` for seamless `https://app.trana.app/` + `ce://trana` support.
+- **Unified Auth-Aware BM25F Search (`src/search.blood`, `src/server.blood`):**
+  - Wired `GET /api/search` and `POST /api/search` to `search_trana_auth` (`engine: "trana-blood-0.0.23"`, `CE-SCOPE-20` zero-leak enforcement, `trana.public:off` kill-switch respect, private group/org fail-closed `401`/`403`).
+- **Zero-Loss `v2.2.0 -> v2.3.0` State Migration (`TranaNodeStateV22`):** Preserved all live accounts, rooms, 73 messages, grants, and `org_groups` across upgrade and rollback.
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood test --engine vm`: **`47/47 passed, 0 failed, 0 skipped, 0 refused`** (6 new `content_engine_tests.blood` + 8 `search.blood` + 4 `voice_public_tests.blood` + 5 `org_groups_tests.blood` + 24 core/v2.0/v2.1 tests).
+- JS validation: `node --check web/app.js && node --check web/feed_labs.js` -> exit `0`.
+- Native binary SHA-256 (`bin/trana-blood-core.v2.3.0`, Linux x86_64, 2.9 MB, deployed identically on `debian` & `leif-desk`): `e64379dfb21ecd2fba0d63b92e8c829ca3ab687679826bb764293eb954b0d696`
+- Live rollback drill on `debian`: `v2.2.0` (73 msgs) -> `v2.3.0` (73 msgs) -> `v2.2.0.bak` (73 msgs) -> `v2.3.0` (73 msgs, `active`).
+- Live E2E verification (`ce://trana` PQC mesh from `macbook` + public `https://app.trana.app/`): `200 OK`, `x-trana-version: 2.3.0`, `/assets/feed_labs.js` (`130,850B`), `/assets/feed_labs.css` (`23,051B`), all 6 `/cinema/07..12/XX.jpg` (`200 OK`), `/api/public/feed` (`19` items, `5` quests, `LEAKS=0`), `/api/public/discover` (`total_items=19`), spoofed `/api/verify-deny` (`403`), live `POST /api/feed/engage` (`+140 XP`, `Lab Tinkerer`, `quest-voxel-smasher`) + repeat anti-farming (`0 XP`), anonymous `/api/feed/packs/ingest` (`403`), `trana-soak-watch` **`HEALTHY`** (`debian=2.3.0`, `leif-desk=2.3.0`, `local_health_ms=1.32ms`, `15.6 MB` RSS, `gossip_lag=0`).
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.2.0.bak` (`5c9111414b1e53ffee1765a9149c0a1ac42e1cf1b1654b51fd1fd8227f0613a0`, preserved on both `debian` and `leif-desk`)
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.2.0.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.2.0] - 2026-12-29
 ### Added & Fixed
 - **Public Boot Load Fixed (`GET /api/public/feed`, `src/voice_public.blood`, `web/app.js`):**

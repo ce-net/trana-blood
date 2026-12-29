@@ -1,0 +1,2152 @@
+namespace trana
+
+/// Fail-closed error variants for the Trana Blood 0.0.23 Auth-Aware Search Engine (`CE-SCOPE-20`).
+@derive(Copy, Eq, std.Json)
+pub enum SearchError {
+    MissingGrant,
+    InvalidGrant,
+    RevokedGrant,
+    ExpiredGrant,
+    InsufficientRight,
+    ScopeDenied,
+    PublicGateDisabled,
+    InvalidInput,
+    NotFound,
+}
+
+/// Request payload for `POST /api/search` (all fields optional via `@std.Json(default)`).
+@derive(std.Json)
+pub struct TranaSearchReq {
+    @std.Json(default)
+    pub grant_id: str,
+    @std.Json(default)
+    pub q: str,
+    @std.Json(default)
+    pub kind: str,
+    @std.Json(default)
+    pub space: str,
+    @std.Json(default)
+    pub group: str,
+    @std.Json(default)
+    pub org: str,
+    @std.Json(default)
+    pub author: str,
+    @std.Json(default)
+    pub limit: u64,
+}
+
+/// Single ranked, auth-verified search hit returned by `GET /api/search` & `POST /api/search`.
+@derive(std.Json)
+pub struct TranaSearchHit {
+    pub kind: str,
+    pub id: str,
+    pub title: str,
+    pub snippet: str,
+    pub space: str,
+    pub scope_tier: str,
+    pub ce_uri: str,
+    pub score: u64,
+    pub external_id: str,
+    pub source_type: str,
+    pub group_id: str,
+    pub org_id: str,
+    pub author: str,
+    pub source_seq: u64,
+    pub created_at_s: u64,
+}
+
+/// Structured auth-aware search response (`engine: "trana-blood-0.0.23"`).
+@derive(std.Json)
+pub struct TranaSearchResp {
+    pub ok: bool,
+    pub engine: str,
+    pub query: str,
+    pub auth_tier: str,
+    pub total_scanned: u64,
+    pub filtered_by_auth: u64,
+    pub total_hits: u64,
+    pub returned: u64,
+    pub scope_filtered: bool,
+    pub authorized_spaces: Vec<str>,
+    pub hits: Vec<TranaSearchHit>,
+}
+
+/// Structured fail-closed error payload returned on denied/disabled search calls.
+@derive(std.Json)
+pub struct TranaSearchErrorResp {
+    pub ok: bool,
+    pub engine: str,
+    pub error: str,
+    pub detail: str,
+    pub query: str,
+    pub auth_tier: str,
+    pub total_scanned: u64,
+    pub filtered_by_auth: u64,
+    pub total_hits: u64,
+    pub returned: u64,
+    pub scope_filtered: bool,
+    pub hits: Vec<TranaSearchHit>,
+}
+
+pub fn search_err_name(e: SearchError) -> str {
+    match e {
+        .MissingGrant => "MissingGrant",
+        .InvalidGrant => "InvalidGrant",
+        .RevokedGrant => "RevokedGrant",
+        .ExpiredGrant => "ExpiredGrant",
+        .InsufficientRight => "InsufficientRight",
+        .ScopeDenied => "ScopeDenied",
+        .PublicGateDisabled => "PublicGateDisabled",
+        .InvalidInput => "InvalidInput",
+        .NotFound => "NotFound",
+    }
+}
+
+pub fn search_err_http_status(e: SearchError) -> str {
+    match e {
+        .MissingGrant => "401 Unauthorized",
+        .InvalidInput => "400 Bad Request",
+        .NotFound => "404 Not Found",
+        _ => "403 Forbidden",
+    }
+}
+
+pub fn search_err_auth_tier(e: SearchError) -> str {
+    match e {
+        .PublicGateDisabled => "public_disabled",
+        _ => "denied",
+    }
+}
+
+pub fn make_search_error_resp(e: SearchError, query: str, detail: str) -> TranaSearchErrorResp {
+    TranaSearchErrorResp {
+        ok: false,
+        engine: "trana-blood-0.0.23",
+        error: search_err_name(e),
+        detail: detail.clone(),
+        query: query.trim(),
+        auth_tier: search_err_auth_tier(e),
+        total_scanned: 0,
+        filtered_by_auth: 0,
+        total_hits: 0,
+        returned: 0,
+        scope_filtered: true,
+        hits: [],
+    }
+}
+
+// =============================================================================
+// Internal BM25F Tokenization, Natural Log, Snippet Extraction & Auth Helpers
+// =============================================================================
+
+priv struct SearchResolvedAuth {
+    is_public: bool,
+    grant: Option<CapGrant>,
+    auth_tier: str,
+    scope_filtered: bool,
+    authorized_spaces: Vec<str>,
+    resolved_group_id: str,
+}
+
+priv struct SearchCandidate {
+    kind: str,
+    id: str,
+    title: str,
+    body: str,
+    space: str,
+    scope_tier: str,
+    ce_uri: str,
+    external_id: str,
+    source_type: str,
+    group_id: str,
+    org_id: str,
+    author: str,
+    source_seq: u64,
+    created_at_s: u64,
+    title_low: str,
+    body_low: str,
+    tags_low: str,
+    meta_low: str,
+    title_tokens: Vec<str>,
+    body_tokens: Vec<str>,
+    tag_tokens: Vec<str>,
+    meta_tokens: Vec<str>,
+    doc_len: u64,
+}
+
+priv fn srch_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    for i in 0..n {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => s.clone()
+    }
+}
+
+priv fn srch_is_alnum(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || (b >= 65 && b <= 90)
+}
+
+priv fn srch_tokenize(s: str) -> Vec<str> {
+    let low = srch_lower(s)
+    let out: Vec<str> = []
+    let n = low.len()
+    let in_tok = false
+    let tok_start: u64 = 0
+    for i in 0..n {
+        let b = low.byte(i)
+        if srch_is_alnum(b) {
+            if !in_tok {
+                tok_start = i
+                in_tok = true
+            }
+        } else if in_tok {
+            if i - tok_start >= 2 {
+                out.push(low[tok_start..i].clone())
+            }
+            in_tok = false
+        }
+    }
+    if in_tok && (n - tok_start) >= 2 {
+        out.push(low[tok_start..n].clone())
+    }
+    out
+}
+
+priv fn srch_tokenize_query(q: str) -> Vec<str> {
+    let raw = srch_tokenize(q)
+    let uniq: Vec<str> = []
+    for tok in raw {
+        if !vec_has_str(uniq, tok) {
+            uniq.push(tok.clone())
+        }
+    }
+    if uniq.is_empty() {
+        let trimmed = srch_lower(q.trim())
+        if !trimmed.is_empty() {
+            uniq.push(move trimmed)
+        }
+    }
+    uniq
+}
+
+priv fn srch_join_tags(tags: Vec<str>) -> str {
+    let out = ""
+    let first = true
+    for t in tags {
+        let tr = t.trim()
+        if !tr.is_empty() {
+            if !first {
+                out.push(" ")
+            }
+            out.push(tr)
+            first = false
+        }
+    }
+    out
+}
+
+priv fn srch_safe_prefix(s: str, max_bytes: u64) -> str {
+    let trimmed = s.trim()
+    if trimmed.len() <= max_bytes {
+        return trimmed
+    }
+    let cut = trimmed.floor_char_boundary(max_bytes)
+    let pref = trimmed[0..cut].clone()
+    "${pref}..."
+}
+
+priv fn srch_extract_snippet(body: str, query_tokens: Vec<str>, max_bytes: u64) -> str {
+    let trimmed = body.trim()
+    if trimmed.len() <= max_bytes {
+        return trimmed
+    }
+    if query_tokens.is_empty() {
+        return srch_safe_prefix(trimmed, max_bytes)
+    }
+    let low = srch_lower(trimmed)
+    let hit_pos: u64 = 99999999
+    for qt in query_tokens {
+        let p = low.find(qt) catch {
+            NotFound { .. } => 99999999
+        }
+        if p < hit_pos {
+            hit_pos = p
+        }
+    }
+    if hit_pos == 99999999 || hit_pos < 40 {
+        return srch_safe_prefix(trimmed, max_bytes)
+    }
+    let raw_start = if hit_pos > 40 { hit_pos - 40 } else { 0 }
+    let start = trimmed.floor_char_boundary(raw_start)
+    let raw_end = if start + max_bytes < trimmed.len() { start + max_bytes } else { trimmed.len() }
+    let end = trimmed.floor_char_boundary(raw_end)
+    if end <= start {
+        return srch_safe_prefix(trimmed, max_bytes)
+    }
+    let mid = trimmed[start..end].clone()
+    let has_left = start > 0
+    let has_right = end < trimmed.len()
+    if has_left && has_right {
+        "...${mid}..."
+    } else if has_left {
+        "...${mid}"
+    } else if has_right {
+        "${mid}..."
+    } else {
+        mid
+    }
+}
+
+/// Deterministic, zero-dependency natural logarithm `ln(x)` for BM25 IDF scoring.
+priv fn srch_ln(x_in: f64) -> f64 {
+    if x_in <= 0.0 {
+        return 0.0
+    }
+    let m: f64 = x_in
+    let exp_k: i64 = 0
+    loop (steps: u64 = 0) {
+        if steps >= 64 || m <= 1.4142135623730951 {
+            break
+        }
+        m = m * 0.5
+        exp_k += 1
+        continue(steps + 1)
+    }
+    loop (steps: u64 = 0) {
+        if steps >= 64 || m >= 0.7071067811865476 {
+            break
+        }
+        m = m * 2.0
+        exp_k -= 1
+        continue(steps + 1)
+    }
+    let y = (m - 1.0) / (m + 1.0)
+    let y2 = y * y
+    let term = y
+    let sum = y
+    term = term * y2
+    sum = sum + (term / 3.0)
+    term = term * y2
+    sum = sum + (term / 5.0)
+    term = term * y2
+    sum = sum + (term / 7.0)
+    term = term * y2
+    sum = sum + (term / 9.0)
+    term = term * y2
+    sum = sum + (term / 11.0)
+    (2.0 * sum) + (exp_k.to_f64() * 0.6931471805599453)
+}
+
+priv fn srch_count_exact_token(tokens: Vec<str>, qt: str) -> u64 {
+    let count: u64 = 0
+    for t in tokens {
+        if t == qt {
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn srch_count_prefix_token(tokens: Vec<str>, qt: str) -> u64 {
+    if qt.len() < 3 {
+        return 0
+    }
+    let count: u64 = 0
+    for t in tokens {
+        if t != qt && t.starts_with(qt) {
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn srch_cand_has_term(c: SearchCandidate, qt: str) -> bool {
+    c.title_low.contains(qt) || c.body_low.contains(qt) || c.tags_low.contains(qt) || c.meta_low.contains(qt)
+}
+
+priv fn srch_make_candidate(
+    kind: str,
+    id: str,
+    title: str,
+    body: str,
+    tags_text: str,
+    meta_text: str,
+    space: str,
+    scope_tier: str,
+    ce_uri: str,
+    external_id: str,
+    source_type: str,
+    group_id: str,
+    org_id: str,
+    author: str,
+    source_seq: u64,
+    created_at_s: u64,
+) -> SearchCandidate {
+    let t_low = srch_lower(title)
+    let b_low = srch_lower(body)
+    let g_low = srch_lower(tags_text)
+    let m_low = srch_lower(meta_text)
+    let t_toks = srch_tokenize(title)
+    let b_toks = srch_tokenize(body)
+    let g_toks = srch_tokenize(tags_text)
+    let m_toks = srch_tokenize(meta_text)
+    let dlen = (t_toks.len() * 2) + b_toks.len() + g_toks.len() + m_toks.len()
+    let eff_len = if dlen == 0 { 1 } else { dlen }
+    SearchCandidate {
+        kind: kind.clone(),
+        id: id.clone(),
+        title: title.clone(),
+        body: body.clone(),
+        space: space.clone(),
+        scope_tier: scope_tier.clone(),
+        ce_uri: ce_uri.clone(),
+        external_id: external_id.clone(),
+        source_type: source_type.clone(),
+        group_id: group_id.clone(),
+        org_id: org_id.clone(),
+        author: author.clone(),
+        source_seq: source_seq,
+        created_at_s: created_at_s,
+        title_low: move t_low,
+        body_low: move b_low,
+        tags_low: move g_low,
+        meta_low: move m_low,
+        title_tokens: move t_toks,
+        body_tokens: move b_toks,
+        tag_tokens: move g_toks,
+        meta_tokens: move m_toks,
+        doc_len: eff_len,
+    }
+}
+
+priv fn srch_is_restricted_space(space: str) -> bool {
+    is_private_space(space) || is_public_feed_private_space(space)
+}
+
+/// Public commons spaces eligible for anonymous `public.broadcast` search.
+/// Internal mesh (`ce-net`) and private org (`org-*`, `private-*`, `internal-*`) spaces
+/// require an explicit capability grant and are NEVER returned to anonymous callers.
+priv fn srch_is_public_search_space(space: str) -> bool {
+    let low = srch_lower(space.trim())
+    low == "global" || low == "learn" || low == "games" || low == "business"
+}
+
+priv fn srch_scope_tier(space: str, is_dm: bool) -> str {
+    if is_dm || srch_is_restricted_space(space) {
+        return "org_private"
+    }
+    if srch_lower(space.trim()) == "ce-net" {
+        return "mesh"
+    }
+    "public"
+}
+
+priv fn srch_content_visible(pgate: PublicGateState, id_primary: str, id_secondary: str) -> bool {
+    if !id_primary.is_empty() && !is_content_visible(pgate, id_primary) {
+        return false
+    }
+    if !id_secondary.is_empty() && !is_content_visible(pgate, id_secondary) {
+        return false
+    }
+    true
+}
+
+priv fn srch_has_active_public_read_grant(pgate: PublicGateState, now_s: u64) -> bool {
+    if !pgate.public_enabled {
+        return false
+    }
+    for g in pgate.everyone_grants {
+        if g.revoked || vec_has_str(pgate.revoked_everyone_grant_ids, g.grant_id) {
+            continue
+        }
+        if g.subject != pgate.public_broadcast_principal && g.subject != "everyone" {
+            continue
+        }
+        if g.expires_at_s == 0 || now_s >= g.expires_at_s {
+            continue
+        }
+        if grant_has_any_right(g, [Right.ChatRead, Right.MediaRead, Right.LearnRead, Right.SearchRead]) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn srch_collect_public_spaces(pgate: PublicGateState, now_s: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if !pgate.public_enabled {
+        return out
+    }
+    for g in pgate.everyone_grants {
+        if g.revoked || vec_has_str(pgate.revoked_everyone_grant_ids, g.grant_id) {
+            continue
+        }
+        if g.subject != pgate.public_broadcast_principal && g.subject != "everyone" {
+            continue
+        }
+        if g.expires_at_s == 0 || now_s >= g.expires_at_s {
+            continue
+        }
+        if !grant_has_any_right(g, [Right.ChatRead, Right.MediaRead, Right.LearnRead, Right.SearchRead]) {
+            continue
+        }
+        for sp in g.allowed_spaces {
+            if srch_is_public_search_space(sp) && !vec_has_str(out, sp) {
+                out.push(sp.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Fail-closed caller identity & capability resolution for search (`CE-SCOPE-20`).
+/// - Explicit `grant_id`: NEVER downgrades to public on invalid/revoked/expired/denied grant!
+/// - Empty `grant_id`: Resolves explicit `public.broadcast` ONLY when `public_enabled == true`
+///   and caller is not targeting a private/org space, private group, or private org.
+priv fn srch_resolve_auth(
+    ns: TranaNodeState,
+    raw_grant_id: str,
+    space_filter: str,
+    group_filter: str,
+    org_filter: str,
+    now_s: u64,
+) -> SearchResolvedAuth fails { SearchError } {
+    let gid = raw_grant_id.trim()
+    let sf = space_filter.trim()
+    let gf = group_filter.trim()
+    let of = org_filter.trim()
+
+    if !gid.is_empty() {
+        let .Some(g) = find_grant_by_id(ns.core, gid) else {
+            fail .InvalidGrant
+        }
+        if g.grant_id.is_empty() || g.subject.is_empty() || g.issuer.is_empty() {
+            fail .InvalidInput
+        }
+        if g.revoked || is_grant_revoked(ns.core, g.grant_id) {
+            fail .RevokedGrant
+        }
+        if g.expires_at_s == 0 || now_s >= g.expires_at_s {
+            fail .ExpiredGrant
+        }
+        if !grant_has_any_right(
+            g,
+            [Right.Admin, Right.SearchRead, Right.FeedRead, Right.ChatRead, Right.MediaRead, Right.LearnRead],
+        ) {
+            fail .InsufficientRight
+        }
+        if !grant_allows_network(g, ns.core.network_id) {
+            fail .ScopeDenied
+        }
+        if !sf.is_empty() && !grant_allows_space(g, sf) {
+            fail .ScopeDenied
+        }
+        let resolved_gid = ""
+        if !gf.is_empty() {
+            let .Some(grp) = find_group(ns.org_groups, gf) else {
+                fail .NotFound
+            }
+            if !grant_allows_space(g, grp.space) || !grant_allows_network(g, grp.network) {
+                fail .ScopeDenied
+            }
+            resolved_gid = grp.group_id
+        }
+        let is_admin = grant_has_right(g, Right.Admin)
+        let spaces: Vec<str> = if is_admin { ["*"] } else { g.allowed_spaces.clone() }
+        return SearchResolvedAuth {
+            is_public: false,
+            grant: .Some(g.clone()),
+            auth_tier: if is_admin { "admin" } else { "scoped_grant" },
+            scope_filtered: !is_admin,
+            authorized_spaces: move spaces,
+            resolved_group_id: move resolved_gid,
+        }
+    }
+
+    // Anonymous / public caller path — strict fail-closed on private/mesh scopes & kill switch!
+    if !sf.is_empty() && (srch_is_restricted_space(sf) || !srch_is_public_search_space(sf)) {
+        fail .MissingGrant
+    }
+    let resolved_pub_gid = ""
+    if !gf.is_empty() {
+        let .Some(grp) = find_group(ns.org_groups, gf) else {
+            fail .NotFound
+        }
+        if grp.visibility != GroupVisibility.FederatedPublic || srch_is_restricted_space(grp.space) {
+            fail .MissingGrant
+        }
+        resolved_pub_gid = grp.group_id
+    }
+    if !of.is_empty() {
+        if find_org(ns.org_groups, of) is .Some(org) {
+            if org.visibility != GroupVisibility.FederatedPublic {
+                fail .MissingGrant
+            }
+        } else if of != "org:public-commons" && of != "public-commons" {
+            fail .MissingGrant
+        }
+    }
+    if !ns.public_gate.public_enabled || !srch_has_active_public_read_grant(ns.public_gate, now_s) {
+        fail .PublicGateDisabled
+    }
+    if !sf.is_empty() {
+        let open_any = is_public_open(ns.public_gate, Right.ChatRead, sf, now_s)
+            || is_public_open(ns.public_gate, Right.MediaRead, sf, now_s)
+            || is_public_open(ns.public_gate, Right.LearnRead, sf, now_s)
+        if !open_any {
+            fail .ScopeDenied
+        }
+    }
+    let pub_spaces = srch_collect_public_spaces(ns.public_gate, now_s)
+    SearchResolvedAuth {
+        is_public: true,
+        grant: .None,
+        auth_tier: "public_broadcast",
+        scope_filtered: true,
+        authorized_spaces: move pub_spaces,
+        resolved_group_id: move resolved_pub_gid,
+    }
+}
+
+priv fn srch_item_authorized(
+    ns: TranaNodeState,
+    auth: SearchResolvedAuth,
+    item_space: str,
+    item_network: str,
+    is_dm: bool,
+    dm_members: Vec<str>,
+    pub_right: Right,
+    grant_rights: Vec<Right>,
+    now_s: u64,
+) -> bool {
+    if auth.is_public {
+        if is_dm {
+            return false
+        }
+        if srch_is_restricted_space(item_space) || srch_is_restricted_space(item_network) {
+            return false
+        }
+        if !srch_is_public_search_space(item_space) {
+            return false
+        }
+        return is_public_open(ns.public_gate, pub_right, item_space, now_s)
+    }
+    let .Some(g) = auth.grant else {
+        return false
+    }
+    if !grant_allows_space(g, item_space) || !grant_allows_network(g, item_network) {
+        return false
+    }
+    if !grant_has_any_right(g, grant_rights) {
+        return false
+    }
+    if is_dm && !grant_has_right(g, Right.Admin) {
+        if !vec_has_str(dm_members, g.subject) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn srch_kind_matches(kf: str, entity_kind: str, extra_kind: str) -> bool {
+    if kf.is_empty() || kf == "all" {
+        return true
+    }
+    if kf == entity_kind {
+        return true
+    }
+    if !extra_kind.is_empty() && kf == srch_lower(extra_kind) {
+        return true
+    }
+    if entity_kind == "room" && kf == "rooms" {
+        return true
+    }
+    if entity_kind == "message" && (kf == "messages" || kf == "chat") {
+        return true
+    }
+    if entity_kind == "media" && (kf == "video" || kf == "short" || kf == "stream") {
+        return true
+    }
+    if entity_kind == "learn" && (kf == "learn_card" || kf == "card" || kf == "lesson") {
+        return true
+    }
+    if entity_kind == "dream" && (kf == "dreams" || kf == "project") {
+        return true
+    }
+    if entity_kind == "account" && (kf == "accounts" || kf == "user") {
+        return true
+    }
+    if entity_kind == "proposal" && (kf == "proposals" || kf == "governance" || kf == "vote") {
+        return true
+    }
+    if entity_kind == "listing" && (kf == "listings" || kf == "marketplace" || kf == "market") {
+        return true
+    }
+    if entity_kind == "group_feed" && (kf == "feed" || kf == "group") {
+        return true
+    }
+    if entity_kind == "cid" && kf == "cid_object" {
+        return true
+    }
+    false
+}
+
+priv fn srch_dream_space(kind: DreamKind) -> str {
+    match kind {
+        .Business => "business",
+        .Game => "games",
+        .Science => "learn",
+        _ => "global",
+    }
+}
+
+priv fn srch_find_room(rooms: Vec<Room>, room_id: str) -> Option<Room> {
+    for r in rooms {
+        if r.room_id == room_id {
+            return .Some(r.clone())
+        }
+    }
+    .None
+}
+
+priv fn srch_hit_outranks(a: TranaSearchHit, b: TranaSearchHit) -> bool {
+    if a.score != b.score {
+        return a.score > b.score
+    }
+    if a.created_at_s != b.created_at_s {
+        return a.created_at_s > b.created_at_s
+    }
+    if a.source_seq != b.source_seq {
+        return a.source_seq > b.source_seq
+    }
+    a.id < b.id
+}
+
+priv fn srch_sort_hits(hits: Vec<TranaSearchHit>, limit: u64) -> Vec<TranaSearchHit> {
+    let n = hits.len()
+    let used: Vec<bool> = []
+    for _ in 0..n {
+        used.push(false)
+    }
+    let out: Vec<TranaSearchHit> = []
+    let cap = if limit < n { limit } else { n }
+    for _ in 0..cap {
+        let best_opt: Option<u64> = .None
+        for i in 0..n {
+            if !used[i] {
+                if best_opt is .Some(bi) {
+                    if srch_hit_outranks(hits[i], hits[bi]) {
+                        best_opt = .Some(i)
+                    }
+                } else {
+                    best_opt = .Some(i)
+                }
+            }
+        }
+        if best_opt is .Some(winner) {
+            used[winner] = true
+            out.push(hits[winner].clone())
+        }
+    }
+    out
+}
+
+// =============================================================================
+// Public Auth-Aware BM25F Multi-Entity Search Engine (`CE-SCOPE-20`)
+// =============================================================================
+
+/// Production fail-closed auth-aware BM25F search across ALL Trana entities:
+/// Rooms, Messages, MediaItems, LearnCards, DreamProjects, Accounts, Governance Proposals,
+/// Marketplace Listings, Scoped Group FeedItems, and BLAKE3 CID RichObjects.
+pub fn search_trana_auth(
+    ns: TranaNodeState,
+    raw_grant_id: str,
+    query: str,
+    kind_filter: str,
+    space_filter: str,
+    group_filter: str,
+    org_filter: str,
+    author_filter: str,
+    limit: u64,
+    now_s: u64,
+) -> TranaSearchResp fails { SearchError } {
+    let auth = srch_resolve_auth(ns, raw_grant_id, space_filter, group_filter, org_filter, now_s)?
+
+    let sf = space_filter.trim()
+    let of = org_filter.trim()
+    let kf = srch_lower(kind_filter.trim())
+    let af = srch_lower(author_filter.trim())
+    let eff_limit = if limit == 0 { 25 } else if limit > 200 { 200 } else { limit }
+
+    let q_clean = query.trim().replace("#", "")
+    let full_q_low = srch_lower(q_clean)
+    let query_tokens = srch_tokenize_query(q_clean)
+
+    let total_scanned: u64 = 0
+    let filtered_by_auth: u64 = 0
+    let candidates: Vec<SearchCandidate> = []
+    let empty_members: Vec<str> = []
+
+    // 1. Scoped Group FeedItems (`org:ce-net`, `group:foreman-feed`, `group:ce-net-agents`, etc.)
+    for item in ns.org_groups.items {
+        total_scanned += 1
+        if !srch_content_visible(ns.public_gate, item.item_id, item.external_id) {
+            continue
+        }
+        let item_ok = srch_item_authorized(
+            ns,
+            auth,
+            item.space,
+            item.network,
+            false,
+            empty_members,
+            Right.ChatRead,
+            [Right.FeedRead, Right.ChatRead, Right.SearchRead, Right.Admin],
+            now_s,
+        )
+        if !item_ok {
+            filtered_by_auth += 1
+            continue
+        }
+        if !auth.resolved_group_id.is_empty() && item.group_id != auth.resolved_group_id {
+            continue
+        }
+        if !of.is_empty() && item.org_id != of && item.org_id != "org:$of" {
+            continue
+        }
+        if !sf.is_empty() && item.space != sf {
+            continue
+        }
+        if !srch_kind_matches(kf, "group_feed", item.kind) {
+            continue
+        }
+        if !af.is_empty() && !srch_lower(item.author).contains(af) {
+            continue
+        }
+        let grp_slug = if item.group_id.starts_with("group:") {
+            item.group_id[6..item.group_id.len()].clone()
+        } else {
+            item.group_id.clone()
+        }
+        let tags_str = srch_join_tags(item.tags)
+        let meta = "${item.item_id} ${item.external_id} ${item.author} ${item.space} ${item.group_id} ${item.source_seq}"
+        let tier = srch_scope_tier(item.space, false)
+        candidates.push(srch_make_candidate(
+            item.kind,
+            item.item_id,
+            item.title,
+            item.text,
+            tags_str,
+            meta,
+            item.space,
+            tier,
+            "ce://trana/groups/$grp_slug",
+            item.external_id,
+            "group_feed",
+            item.group_id,
+            item.org_id,
+            item.author,
+            item.source_seq,
+            item.created_at_s,
+        ))
+    }
+
+    // Entities 2..10 scanned unless caller explicitly narrowed to a specific `group` or `org`
+    if auth.resolved_group_id.is_empty() && of.is_empty() {
+        // 2. Rooms
+        for r in ns.core.rooms {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, r.room_id, "") {
+                continue
+            }
+            let is_dm = r.kind == RoomKind.DirectMessage
+            let ok_r = srch_item_authorized(
+                ns,
+                auth,
+                r.space,
+                r.network,
+                is_dm,
+                r.members,
+                Right.ChatRead,
+                [Right.ChatRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_r {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && r.space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "room", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(r.created_by).contains(af) {
+                continue
+            }
+            let meta = "${r.room_id} ${r.space} ${r.created_by}"
+            let tier = srch_scope_tier(r.space, is_dm)
+            candidates.push(srch_make_candidate(
+                "room",
+                r.room_id,
+                r.name,
+                r.topic,
+                r.space,
+                meta,
+                r.space,
+                tier,
+                "ce://trana/rooms/${r.room_id}",
+                r.room_id,
+                "room",
+                r.room_id,
+                "",
+                r.created_by,
+                0,
+                r.created_at_s,
+            ))
+        }
+
+        // 3. Messages (defense-in-depth: cross-check parent room for DM & private room space)
+        for m in ns.core.messages {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, m.msg_id, m.media_cid) {
+                continue
+            }
+            let is_dm = false
+            let eff_space = m.space.clone()
+            let dm_members: Vec<str> = []
+            if srch_find_room(ns.core.rooms, m.room_id) is .Some(parent_room) {
+                if parent_room.kind == RoomKind.DirectMessage {
+                    is_dm = true
+                    dm_members = parent_room.members.clone()
+                }
+                if srch_is_restricted_space(parent_room.space) {
+                    eff_space = parent_room.space.clone()
+                }
+            }
+            let ok_m = srch_item_authorized(
+                ns,
+                auth,
+                eff_space,
+                m.network,
+                is_dm,
+                dm_members,
+                Right.ChatRead,
+                [Right.ChatRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_m {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && eff_space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "message", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(m.author).contains(af) {
+                continue
+            }
+            let meta = "${m.msg_id} ${m.room_id} ${m.author} ${eff_space} ${m.media_cid}"
+            let tier = srch_scope_tier(eff_space, is_dm)
+            candidates.push(srch_make_candidate(
+                "message",
+                m.msg_id,
+                srch_safe_prefix(m.text, 80),
+                m.text,
+                "${eff_space} ${m.room_id}",
+                meta,
+                eff_space,
+                tier,
+                "ce://trana/rooms/${m.room_id}#${m.msg_id}",
+                m.msg_id,
+                "room_message",
+                m.room_id,
+                "",
+                m.author,
+                0,
+                m.created_at_s,
+            ))
+        }
+
+        // 4. MediaItems (YouTube videos, Shorts, Live streams, 3D Cinema, Game Demos)
+        for med in ns.core.media {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, med.media_id, med.cid) {
+                continue
+            }
+            let ok_med = srch_item_authorized(
+                ns,
+                auth,
+                med.space,
+                med.network,
+                false,
+                empty_members,
+                Right.MediaRead,
+                [Right.MediaRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_med {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && med.space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "media", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(med.creator).contains(af) {
+                continue
+            }
+            let tags_str = srch_join_tags(med.tags)
+            let meta = "${med.media_id} ${med.cid} ${med.creator} ${med.space}"
+            let uri = if med.stream_url.trim().is_empty() { "ce://trana/media/${med.media_id}" } else { med.stream_url.clone() }
+            let tier = srch_scope_tier(med.space, false)
+            candidates.push(srch_make_candidate(
+                "media",
+                med.media_id,
+                med.title,
+                med.description,
+                tags_str,
+                meta,
+                med.space,
+                tier,
+                uri,
+                med.cid,
+                "media",
+                med.chat_room_id,
+                "org:public-commons",
+                med.creator,
+                0,
+                med.created_at_s,
+            ))
+        }
+
+        // 5. LearnCards (Trana Learn paths & deep dives)
+        for card in ns.core.learn_cards {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, card.card_id, card.linked_media_id) {
+                continue
+            }
+            let ok_card = srch_item_authorized(
+                ns,
+                auth,
+                "learn",
+                card.network,
+                false,
+                empty_members,
+                Right.LearnRead,
+                [Right.LearnRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_card {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && sf != "learn" {
+                continue
+            }
+            if !srch_kind_matches(kf, "learn", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(card.creator).contains(af) {
+                continue
+            }
+            let body = "${card.summary} ${card.core_idea} ${card.project_challenge}"
+            let tags_str = "${card.topic} ${srch_join_tags(card.tags)}"
+            let meta = "${card.card_id} ${card.creator} ${card.topic}"
+            candidates.push(srch_make_candidate(
+                "learn",
+                card.card_id,
+                card.title,
+                body,
+                tags_str,
+                meta,
+                "learn",
+                "public",
+                "ce://trana/learn/${card.card_id}",
+                card.card_id,
+                "learn_card",
+                "group:trana-learn",
+                "org:public-commons",
+                card.creator,
+                0,
+                card.created_at_s,
+            ))
+        }
+
+        // 6. DreamProjects (Foreman dream-to-reality ventures, games, apps, hardware)
+        for dream in ns.core.dreams {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, dream.dream_id, "") {
+                continue
+            }
+            let d_space = srch_dream_space(dream.kind)
+            let ok_dream = srch_item_authorized(
+                ns,
+                auth,
+                d_space,
+                dream.network,
+                false,
+                empty_members,
+                Right.LearnRead,
+                [Right.LearnRead, Right.ChatRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_dream {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && d_space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "dream", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(dream.owner_account).contains(af) {
+                continue
+            }
+            let ms_text = srch_join_tags(dream.milestones)
+            let body = "${dream.vision} ${ms_text}"
+            let meta = "${dream.dream_id} ${dream.owner_account} ${dream.foreman_goal_id} ${dream.foreman_status}"
+            let tier = srch_scope_tier(d_space, false)
+            candidates.push(srch_make_candidate(
+                "dream",
+                dream.dream_id,
+                dream.title,
+                body,
+                "${d_space} ${dream.foreman_status}",
+                meta,
+                d_space,
+                tier,
+                "ce://trana/dreams/${dream.dream_id}",
+                dream.foreman_goal_id,
+                "dream_project",
+                "",
+                "",
+                dream.owner_account,
+                0,
+                dream.created_at_s,
+            ))
+        }
+
+        // 7. Accounts (public-safe profile fields only — ZERO grant IDs or keys exposed!)
+        for acct in ns.core.accounts {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, acct.account_id, "") {
+                continue
+            }
+            let ok_acct = srch_item_authorized(
+                ns,
+                auth,
+                "global",
+                acct.home_network,
+                false,
+                empty_members,
+                Right.ChatRead,
+                [Right.ChatRead, Right.LearnRead, Right.MediaRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_acct {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && sf != "global" {
+                continue
+            }
+            if !srch_kind_matches(kf, "account", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(acct.handle).contains(af) && !srch_lower(acct.account_id).contains(af) {
+                continue
+            }
+            let tags_str = srch_join_tags(acct.interests)
+            let meta = "${acct.account_id} ${acct.handle} ${acct.display_name}"
+            candidates.push(srch_make_candidate(
+                "account",
+                acct.account_id,
+                "${acct.display_name} (@${acct.handle})",
+                acct.bio,
+                tags_str,
+                meta,
+                "global",
+                "public",
+                "ce://trana/accounts/${acct.handle}",
+                acct.handle,
+                "account",
+                "",
+                "",
+                acct.account_id,
+                0,
+                acct.created_at_s,
+            ))
+        }
+
+        // 8. Governance Proposals (verifiable voting proposals)
+        for prop in ns.governance.proposals {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, prop.proposal_id, prop.doc_cid) {
+                continue
+            }
+            let ok_prop = srch_item_authorized(
+                ns,
+                auth,
+                prop.space,
+                prop.network,
+                false,
+                empty_members,
+                Right.ChatRead,
+                [Right.ChatRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_prop {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && prop.space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "proposal", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(prop.proposer).contains(af) {
+                continue
+            }
+            let opts_str = srch_join_tags(prop.options)
+            let body = "${prop.description} Options: ${opts_str}"
+            let meta = "${prop.proposal_id} ${prop.proposer} ${prop.topic} ${prop.space} ${prop.doc_cid}"
+            let tier = srch_scope_tier(prop.space, false)
+            candidates.push(srch_make_candidate(
+                "proposal",
+                prop.proposal_id,
+                prop.title,
+                body,
+                "${prop.topic} governance ${prop.space}",
+                meta,
+                prop.space,
+                tier,
+                "ce://trana/governance/${prop.proposal_id}",
+                prop.doc_cid,
+                "governance_proposal",
+                prop.thread_id,
+                "",
+                prop.proposer,
+                0,
+                prop.created_at_s,
+            ))
+        }
+
+        // 9. Marketplace Listings (in-thread bounties, GPU rental, micro-factory bids, assets)
+        for lst in ns.marketplace.listings {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, lst.listing_id, lst.asset_cid) {
+                continue
+            }
+            let ok_lst = srch_item_authorized(
+                ns,
+                auth,
+                lst.space,
+                lst.network,
+                false,
+                empty_members,
+                Right.MediaRead,
+                [Right.MediaRead, Right.ChatRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_lst {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && lst.space != sf {
+                continue
+            }
+            if !srch_kind_matches(kf, "listing", "") {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(lst.seller_account).contains(af) {
+                continue
+            }
+            let meta = "${lst.listing_id} ${lst.seller_account} ${lst.currency} ${lst.space} ${lst.asset_cid}"
+            let tier = srch_scope_tier(lst.space, false)
+            candidates.push(srch_make_candidate(
+                "listing",
+                lst.listing_id,
+                lst.title,
+                lst.description,
+                "marketplace ${lst.currency} ${lst.space}",
+                meta,
+                lst.space,
+                tier,
+                "ce://trana/marketplace/${lst.listing_id}",
+                lst.asset_cid,
+                "marketplace_listing",
+                lst.thread_id,
+                "",
+                lst.seller_account,
+                0,
+                lst.created_at_s,
+            ))
+        }
+
+        // 10. Content-Addressed Rich Objects (BLAKE3 CID store)
+        for obj in ns.cid_store.objects {
+            total_scanned += 1
+            if !srch_content_visible(ns.public_gate, obj.cid, "") {
+                continue
+            }
+            let ok_obj = srch_item_authorized(
+                ns,
+                auth,
+                obj.space,
+                obj.network,
+                false,
+                empty_members,
+                Right.MediaRead,
+                [Right.MediaRead, Right.LearnRead, Right.SearchRead, Right.Admin],
+                now_s,
+            )
+            if !ok_obj {
+                filtered_by_auth += 1
+                continue
+            }
+            if !sf.is_empty() && obj.space != sf {
+                continue
+            }
+            let obj_tag = object_kind_tag(obj.kind)
+            if !srch_kind_matches(kf, "cid", obj_tag) {
+                continue
+            }
+            if !af.is_empty() && !srch_lower(obj.author).contains(af) {
+                continue
+            }
+            let tags_str = srch_join_tags(obj.tags)
+            let meta = "${obj.cid} ${obj.author} ${obj.space} ${obj_tag}"
+            let tier = srch_scope_tier(obj.space, false)
+            candidates.push(srch_make_candidate(
+                obj_tag,
+                obj.cid,
+                obj.title,
+                obj.body,
+                tags_str,
+                meta,
+                obj.space,
+                tier,
+                "ce://trana/${obj.cid}",
+                obj.cid,
+                "cid_object",
+                "",
+                "",
+                obj.author,
+                0,
+                obj.created_at_s,
+            ))
+        }
+    }
+
+    // Pass 1: Compute corpus stats (N, avgdl, per-term DF & IDF) over authorized candidates
+    let n_docs = candidates.len()
+    let total_len: u64 = 0
+    for c in candidates {
+        total_len += c.doc_len
+    }
+    let avgdl: f64 = if n_docs > 0 { total_len.to_f64() / n_docs.to_f64() } else { 1.0 }
+    let eff_avgdl = if avgdl < 1.0 { 1.0 } else { avgdl }
+
+    let idfs: Vec<f64> = []
+    let n_docs_f = n_docs.to_f64()
+    for qt in query_tokens {
+        let df: u64 = 0
+        for c in candidates {
+            if srch_cand_has_term(c, qt) {
+                df += 1
+            }
+        }
+        let df_f = df.to_f64()
+        let raw_idf = srch_ln(((n_docs_f - df_f + 0.5) / (df_f + 0.5)) + 1.0)
+        let idf = if raw_idf < 0.2 { 0.2 } else { raw_idf }
+        idfs.push(idf)
+    }
+
+    // Pass 2: Weighted multi-field BM25F scoring (k1 = 1.5, b = 0.75)
+    let k1: f64 = 1.5
+    let b: f64 = 0.75
+    let hits: Vec<TranaSearchHit> = []
+    let q_count = query_tokens.len()
+
+    for c in candidates {
+        let final_score: u64 = 0
+        if q_count == 0 && full_q_low.is_empty() {
+            final_score = 100
+        } else {
+            let bm25: f64 = 0.0
+            let matched: u64 = 0
+            let seq_str = "${c.source_seq}"
+            let norm = 1.0 - b + (b * (c.doc_len.to_f64() / eff_avgdl))
+
+            for qi in 0..q_count {
+                let qt = query_tokens[qi].clone()
+                let tf_w: f64 = 0.0
+
+                let t_ex = srch_count_exact_token(c.title_tokens, qt)
+                if t_ex > 0 {
+                    tf_w += t_ex.to_f64() * 4.0
+                } else {
+                    let t_pre = srch_count_prefix_token(c.title_tokens, qt)
+                    if t_pre > 0 {
+                        tf_w += t_pre.to_f64() * 2.4
+                    } else if c.title_low.contains(qt) {
+                        tf_w += 1.8
+                    }
+                }
+
+                let g_ex = srch_count_exact_token(c.tag_tokens, qt)
+                if g_ex > 0 {
+                    tf_w += g_ex.to_f64() * 3.0
+                } else if c.tags_low.contains(qt) {
+                    tf_w += 1.4
+                }
+
+                let m_ex = srch_count_exact_token(c.meta_tokens, qt)
+                if m_ex > 0 {
+                    tf_w += m_ex.to_f64() * 3.0
+                } else if c.meta_low.contains(qt) {
+                    tf_w += 1.2
+                }
+
+                let b_ex = srch_count_exact_token(c.body_tokens, qt)
+                if b_ex > 0 {
+                    tf_w += b_ex.to_f64() * 1.0
+                } else {
+                    let b_pre = srch_count_prefix_token(c.body_tokens, qt)
+                    if b_pre > 0 {
+                        tf_w += b_pre.to_f64() * 0.65
+                    } else if c.body_low.contains(qt) {
+                        tf_w += 0.45
+                    }
+                }
+
+                if c.source_seq > 0 && qt == seq_str {
+                    tf_w += 5.0
+                }
+
+                if tf_w > 0.0 {
+                    matched += 1
+                    let idf = idfs[qi]
+                    bm25 += idf * ((tf_w * (k1 + 1.0)) / (tf_w + (k1 * norm)))
+                }
+            }
+
+            if matched > 0 {
+                if !full_q_low.is_empty() {
+                    if c.title_low.contains(full_q_low) {
+                        bm25 += 2.5
+                    }
+                    if c.body_low.contains(full_q_low) {
+                        bm25 += 1.1
+                    }
+                    if c.meta_low.contains(full_q_low) {
+                        bm25 += 1.8
+                    }
+                }
+                if matched == q_count && q_count > 1 {
+                    bm25 += 1.8
+                }
+                let scaled = (bm25 * 1000.0).to_u64()
+                final_score = if scaled == 0 { 1 } else { scaled }
+            }
+        }
+
+        if final_score > 0 {
+            let snip = srch_extract_snippet(c.body, query_tokens, 220)
+            hits.push(TranaSearchHit {
+                kind: c.kind.clone(),
+                id: c.id.clone(),
+                title: c.title.clone(),
+                snippet: move snip,
+                space: c.space.clone(),
+                scope_tier: c.scope_tier.clone(),
+                ce_uri: c.ce_uri.clone(),
+                score: final_score,
+                external_id: c.external_id.clone(),
+                source_type: c.source_type.clone(),
+                group_id: c.group_id.clone(),
+                org_id: c.org_id.clone(),
+                author: c.author.clone(),
+                source_seq: c.source_seq,
+                created_at_s: c.created_at_s,
+            })
+        }
+    }
+
+    let total_hits = hits.len()
+    let sorted = srch_sort_hits(hits, eff_limit)
+    let returned = sorted.len()
+
+    TranaSearchResp {
+        ok: true,
+        engine: "trana-blood-0.0.23",
+        query: query.trim(),
+        auth_tier: auth.auth_tier.clone(),
+        total_scanned: total_scanned,
+        filtered_by_auth: filtered_by_auth,
+        total_hits: total_hits,
+        returned: returned,
+        scope_filtered: auth.scope_filtered,
+        authorized_spaces: auth.authorized_spaces.clone(),
+        hits: move sorted,
+    }
+}
+
+// =============================================================================
+// Pure Blood VM Tests (8 Comprehensive Auth-Aware BM25 Search Tests)
+// =============================================================================
+
+test "search_bm25_multi_entity_ranking_and_kind_filters" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    // Seed a DreamProject and a strong title-match MediaItem vs weak body-match Message
+    let _ = create_dream_project(
+        mut ns.core,
+        .Some(root.clone()),
+        "Quantum Rocket Factory",
+        DreamKind.Business,
+        "Build autonomous orbital rocket manufacturing with ce-net and Foreman.",
+        now + 1,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = publish_media(
+        mut ns.core,
+        .Some(root.clone()),
+        MediaKind.LongVideo,
+        "Hyperdrive Plasma Engine Guide",
+        "Complete tutorial on hyperdrive plasma propulsion architecture.",
+        "learn",
+        600,
+        "ce://trana/media/hyperdrive-guide",
+        ["hyperdrive", "plasma", "propulsion"],
+        now + 2,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(
+        mut ns.core,
+        .Some(root.clone()),
+        "room:global",
+        "global",
+        "Just casually mentioning hyperdrive once in a long unrelated chat thread about lunch and weather and robotics.",
+        "",
+        "",
+        now + 3,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // 1. Multi-field BM25 ranking: exact title+tags+body match MUST outrank weak single-body mention
+    let r_rank = search_trana_auth(ns, "g-root-cenet", "hyperdrive plasma", "", "", "", "", "", 10, now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_rank.ok)
+    assert(r_rank.engine == "trana-blood-0.0.23")
+    assert(r_rank.auth_tier == "admin")
+    assert(r_rank.hits.len() >= 2)
+    assert(r_rank.hits[0].kind == "media")
+    assert(r_rank.hits[0].title.contains("Hyperdrive Plasma"))
+    assert(r_rank.hits[0].score > r_rank.hits[1].score)
+
+    // 2. Verify all 8 core entity kinds are searchable with `kind` filter
+    let r_room = search_trana_auth(ns, "g-root-cenet", "Global Commons", "room", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_room.hits.len() >= 1)
+    assert(r_room.hits[0].kind == "room")
+
+    let r_msg = search_trana_auth(ns, "g-root-cenet", "Welcome Trana", "message", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_msg.hits.len() >= 1)
+    assert(r_msg.hits[0].kind == "message")
+
+    let r_learn = search_trana_auth(ns, "g-root-cenet", "business", "learn", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_learn.hits.len() >= 1)
+    assert(r_learn.hits[0].kind == "learn")
+
+    let r_dream = search_trana_auth(ns, "g-root-cenet", "Quantum Rocket", "dream", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_dream.hits.len() >= 1)
+    assert(r_dream.hits[0].kind == "dream")
+
+    let r_acct = search_trana_auth(ns, "g-root-cenet", "Kindly", "account", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_acct.hits.len() >= 1)
+    assert(r_acct.hits[0].kind == "account")
+
+    let r_prop = search_trana_auth(ns, "g-root-cenet", "Canonical Standard", "proposal", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_prop.hits.len() >= 1)
+    assert(r_prop.hits[0].kind == "proposal")
+
+    let r_list = search_trana_auth(ns, "g-root-cenet", "Voxel Game Starter", "listing", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(r_list.hits.len() >= 1)
+    assert(r_list.hits[0].kind == "listing")
+}
+
+test "search_anonymous_public_broadcast_denies_org_and_dm_zero_leak" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    // Inject secret org-space & DM content across multiple entity types
+    let priv_room = create_room(mut ns.core, .Some(root.clone()), "Vault Org Zephyr", "org-vault", RoomKind.GroupChat, "Zephyr secret roadmap", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), priv_room.room_id, "org-vault", "ZEPHYR_PRIVATE_ORG_TOKEN_8899", "", "", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let dm_room = create_room(mut ns.core, .Some(root.clone()), "Founder DM", "global", RoomKind.DirectMessage, "Private founder DM", now + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), dm_room.room_id, "global", "ZEPHYR_PRIVATE_DM_TOKEN_7766", "", "", now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = create_proposal(
+        ns.core,
+        mut ns.governance,
+        .Some(root.clone()),
+        "ZEPHYR_SECRET_BOARD_VOTE",
+        "Private board allocation",
+        "board",
+        "org-vault",
+        "room:board",
+        "cid:board-z",
+        VotingMode.OnePersonOneVote,
+        ["Approve", "Reject"],
+        0,
+        0,
+        .None,
+        now + 86400,
+        now + 5,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = create_listing(
+        ns.core,
+        mut ns.marketplace,
+        .Some(root.clone()),
+        ListingKind.Bounty,
+        "ZEPHYR_SECRET_CONTRACT",
+        "Private supplier contract",
+        "room:board",
+        "p-1",
+        "cid:mkt-z",
+        "private-ops",
+        50000,
+        "USD",
+        true,
+        500,
+        now + 6,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // 1. Anonymous search for secret token returns 200 public_broadcast with ZERO hits & filtered_by_auth >= 5
+    let anon_secret = search_trana_auth(ns, "", "ZEPHYR", "", "", "", "", "", 25, now + 10) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(anon_secret.ok)
+    assert(anon_secret.auth_tier == "public_broadcast")
+    assert(anon_secret.hits.is_empty())
+    assert(anon_secret.filtered_by_auth >= 5)
+
+    // 2. Anonymous search for public term returns ONLY public hits (zero org_private AND zero internal mesh!)
+    let anon_pub = search_trana_auth(ns, "", "trana", "", "", "", "", "", 25, now + 11) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(anon_pub.ok)
+    assert(anon_pub.auth_tier == "public_broadcast")
+    assert(!anon_pub.hits.is_empty())
+    for h in anon_pub.hits {
+        assert(h.scope_tier == "public")
+        assert(h.space != "ce-net")
+        assert(!h.space.starts_with("org-"))
+        assert(!h.space.starts_with("private-"))
+    }
+
+    // 3. Anonymous caller explicitly targeting private/mesh space or private org group fails closed MissingGrant
+    let anon_priv_space = try search_trana_auth(ns, "", "ZEPHYR", "", "org-vault", "", "", "", 10, now + 12)
+    assert(anon_priv_space.is_err())
+    let anon_mesh_space = try search_trana_auth(ns, "", "trana", "", "ce-net", "", "", "", 10, now + 12)
+    assert(anon_mesh_space.is_err())
+    let anon_priv_group = try search_trana_auth(ns, "", "Blood", "", "", "foreman-feed", "", "", 10, now + 13)
+    assert(anon_priv_group.is_err())
+
+    // 4. Root admin CAN find all 5+ secret ZEPHYR entities
+    let admin_res = search_trana_auth(ns, "g-root-cenet", "ZEPHYR", "", "", "", "", "", 25, now + 14) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(admin_res.ok)
+    assert(admin_res.auth_tier == "admin")
+    assert(admin_res.hits.len() >= 5)
+}
+
+test "search_invalid_revoked_and_expired_grants_fail_closed" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    // 1. Unknown/invalid grant fails closed InvalidGrant (NEVER falls back to public!)
+    let bad = try search_trana_auth(ns, "g-does-not-exist", "trana", "", "", "", "", "", 10, now + 1)
+    assert(bad.is_err())
+    if bad is .Err(e) {
+        assert(e == SearchError.InvalidGrant)
+    }
+
+    // 2. Delegate a short-lived grant, verify it works, then revoke it and verify RevokedGrant
+    let _ = delegate_grant(
+        mut ns.core,
+        .Some(root.clone()),
+        "g-temp-reader",
+        "acct:temp",
+        [Right.ChatRead, Right.MediaRead],
+        ["global"],
+        ["ce-net-main"],
+        now + 100,
+        now + 1,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let ok_before = try search_trana_auth(ns, "g-temp-reader", "trana", "", "", "", "", "", 10, now + 10)
+    assert(ok_before.is_ok())
+
+    // Expired at now + 100 -> fails closed ExpiredGrant!
+    let exp_res = try search_trana_auth(ns, "g-temp-reader", "trana", "", "", "", "", "", 10, now + 100)
+    assert(exp_res.is_err())
+    if exp_res is .Err(e) {
+        assert(e == SearchError.ExpiredGrant)
+    }
+
+    // Revoke grant -> fails closed RevokedGrant even while unexpired!
+    let _ = revoke_grant(mut ns.core, .Some(root.clone()), "g-temp-reader", now + 20) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let rev_res = try search_trana_auth(ns, "g-temp-reader", "trana", "", "", "", "", "", 10, now + 25)
+    assert(rev_res.is_err())
+    if rev_res is .Err(e) {
+        assert(e == SearchError.RevokedGrant)
+    }
+
+    // 3. Grant with only Right.Health (no read/search right) fails closed InsufficientRight
+    let _ = delegate_grant(
+        mut ns.core,
+        .Some(root),
+        "g-health-only",
+        "acct:probe",
+        [Right.Health],
+        ["global"],
+        ["ce-net-main"],
+        now + 500,
+        now + 26,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let ins_res = try search_trana_auth(ns, "g-health-only", "trana", "", "", "", "", "", 10, now + 30)
+    assert(ins_res.is_err())
+    if ins_res is .Err(e) {
+        assert(e == SearchError.InsufficientRight)
+    }
+}
+
+test "search_public_kill_switch_trana_public_off_fails_closed" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    // Before kill switch: anonymous public search returns hits
+    let before = search_trana_auth(ns, "", "trana", "", "", "", "", "", 10, now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(before.ok)
+    assert(!before.hits.is_empty())
+
+    // Engage trana.public:off kill switch
+    let _ = set_public_switch(mut ns.public_gate, .Some(root.clone()), false, "emergency test", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Anonymous search MUST fail closed with PublicGateDisabled
+    let denied = try search_trana_auth(ns, "", "trana", "", "", "", "", "", 10, now + 3)
+    assert(denied.is_err())
+    if denied is .Err(e) {
+        assert(e == SearchError.PublicGateDisabled)
+    }
+
+    // Authenticated root grant STILL succeeds while public gate is off
+    let admin_ok = search_trana_auth(ns, "g-root-cenet", "trana", "", "", "", "", "", 10, now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(admin_ok.ok)
+    assert(!admin_ok.hits.is_empty())
+
+    // Restoring trana.public:on re-enables public search
+    let _ = set_public_switch(mut ns.public_gate, .Some(root), true, "restored", now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let after = search_trana_auth(ns, "", "trana", "", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(after.ok)
+    assert(!after.hits.is_empty())
+}
+
+test "search_hides_flagged_and_tombstoned_content" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    let m_hide = post_message(mut ns.core, .Some(root.clone()), "room:global", "global", "AUTOHIDEALPHAZERO4411", "", "", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let m_tomb = post_message(mut ns.core, .Some(root.clone()), "room:global", "global", "TOMBSTONEOMEGAX9955", "", "", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Visible initially
+    let pre1 = search_trana_auth(ns, "", "AUTOHIDEALPHAZERO4411", "", "", "", "", "", 10, now + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(pre1.hits.len() == 1)
+
+    // Auto-hide via hidden_content_ids AND remove via moderator PublicTombstone
+    ns.public_gate.hidden_content_ids.push(m_hide.msg_id.clone())
+    let _ = moderate_remove_content(mut ns.public_gate, .Some(root), m_tomb.msg_id, "policy violation", now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // Both MUST vanish from public AND admin search results
+    let post_hide_pub = search_trana_auth(ns, "", "AUTOHIDEALPHAZERO4411", "", "", "", "", "", 10, now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(post_hide_pub.hits.is_empty())
+
+    let post_hide_adm = search_trana_auth(ns, "g-root-cenet", "AUTOHIDEALPHAZERO4411", "", "", "", "", "", 10, now + 5) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(post_hide_adm.hits.is_empty())
+
+    let post_tomb_pub = search_trana_auth(ns, "", "TOMBSTONEOMEGAX9955", "", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(post_tomb_pub.hits.is_empty())
+
+    let post_tomb_adm = search_trana_auth(ns, "g-root-cenet", "TOMBSTONEOMEGAX9955", "", "", "", "", "", 10, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(post_tomb_adm.hits.is_empty())
+}
+
+test "search_space_scoped_grant_allows_exact_space_and_denies_other_org" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    let room_a = create_room(mut ns.core, .Some(root.clone()), "Alpha Lab", "org-alpha", RoomKind.GroupChat, "Alpha robotics telemetry", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), room_a.room_id, "org-alpha", "TELEMETRY_ALPHA_MARKER_101", "", "", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let room_b = create_room(mut ns.core, .Some(root.clone()), "Beta Vault", "org-beta", RoomKind.GroupChat, "Beta secret telemetry", now + 3) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root.clone()), room_b.room_id, "org-beta", "TELEMETRY_BETA_MARKER_202", "", "", now + 4) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    let _ = delegate_grant(
+        mut ns.core,
+        .Some(root),
+        "g-alpha-only",
+        "ce-bot/alpha",
+        [Right.ChatRead, Right.MediaRead],
+        ["org-alpha"],
+        ["ce-net-main"],
+        now + 3600,
+        now + 5,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // `g-alpha-only` sees org-alpha items, NEVER org-beta items
+    let res = search_trana_auth(ns, "g-alpha-only", "TELEMETRY", "", "", "", "", "", 20, now + 6) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res.ok)
+    assert(res.auth_tier == "scoped_grant")
+    assert(res.scope_filtered)
+    assert(res.hits.len() >= 2)
+    assert(res.filtered_by_auth >= 2)
+    for h in res.hits {
+        assert(h.space == "org-alpha")
+        assert(h.scope_tier == "org_private")
+        assert(!h.snippet.contains("BETA_MARKER"))
+    }
+
+    // Explicitly requesting space=org-beta fails closed ScopeDenied
+    let denied_beta = try search_trana_auth(ns, "g-alpha-only", "TELEMETRY", "", "org-beta", "", "", "", 10, now + 7)
+    assert(denied_beta.is_err())
+    if denied_beta is .Err(e) {
+        assert(e == SearchError.ScopeDenied)
+    }
+}
+
+test "search_right_attenuation_enforced_per_entity_kind" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    let _ = delegate_grant(
+        mut ns.core,
+        .Some(root),
+        "g-learn-only",
+        "acct:student",
+        [Right.LearnRead],
+        ["global", "learn"],
+        ["ce-net-main"],
+        now + 3600,
+        now + 1,
+    ) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    let res = search_trana_auth(ns, "g-learn-only", "trana", "", "", "", "", "", 30, now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(res.ok)
+    assert(res.filtered_by_auth > 0)
+    for h in res.hits {
+        // Must NOT return ChatRead-only or MediaRead-only entities!
+        assert(h.kind != "room")
+        assert(h.kind != "message")
+        assert(h.kind != "media")
+        assert(h.kind != "proposal")
+        assert(h.kind != "listing")
+    }
+}
+
+test "search_http_get_and_post_api_search_e2e_and_verify_deny_intact" {
+    let now: u64 = 1798502400
+    let ns = seed_full_node("test-debian", "ce-net-main", now)
+    let root = make_root_grant("ce-net-main", now)
+
+    let priv_room = create_room(mut ns.core, .Some(root.clone()), "Secret HQ", "org-hq", RoomKind.GroupChat, "Confidential HQ", now + 1) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = post_message(mut ns.core, .Some(root), priv_room.room_id, "org-hq", "ORG_HQ_CLASSIFIED_TRANA_9944", "", "", now + 2) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+
+    // 1. Anonymous GET /api/search?q=trana -> 200 OK, public hits ONLY, 0 org leaks
+    let r_anon = dispatch_http_for_test(mut ns, "GET /api/search?q=trana HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 3)
+    assert(r_anon.contains("200 OK"))
+    assert(r_anon.contains("\"engine\":\"trana-blood-0.0.23\""))
+    assert(r_anon.contains("\"auth_tier\":\"public_broadcast\""))
+    assert(!r_anon.contains("ORG_HQ_CLASSIFIED_TRANA_9944"))
+    assert(!r_anon.contains("org-hq"))
+
+    // 2. Invalid grant_id query param -> 403 InvalidGrant, zero private leaks
+    let r_bad = dispatch_http_for_test(mut ns, "GET /api/search?q=trana&grant_id=invalid HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 4)
+    assert(r_bad.contains("403 Forbidden"))
+    assert(r_bad.contains("\"error\":\"InvalidGrant\""))
+    assert(!r_bad.contains("ORG_HQ_CLASSIFIED_TRANA_9944"))
+
+    // 3. Valid root grant_id query param -> 200 OK, authorized org hits returned
+    let r_adm = dispatch_http_for_test(mut ns, "GET /api/search?q=ORG_HQ_CLASSIFIED&grant_id=g-root-cenet HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 5)
+    assert(r_adm.contains("200 OK"))
+    assert(r_adm.contains("\"auth_tier\":\"admin\""))
+    assert(r_adm.contains("ORG_HQ_CLASSIFIED_TRANA_9944"))
+
+    // 4. POST /api/search JSON body with kind & limit filters
+    let post_ok = dispatch_http_for_test(
+        mut ns,
+        "POST /api/search HTTP/1.1\r\nHost: localhost\r\n\r\n{\"q\":\"robots\",\"grant_id\":\"g-root-cenet\",\"kind\":\"media\",\"limit\":3}",
+        now + 6,
+    )
+    assert(post_ok.contains("200 OK"))
+    assert(post_ok.contains("\"engine\":\"trana-blood-0.0.23\""))
+    assert(post_ok.contains("\"auth_tier\":\"admin\""))
+    assert(post_ok.contains("\"kind\":\"media\""))
+    assert(post_ok.contains("cinema-07"))
+
+    // 5. POST /api/search with invalid grant fails closed
+    let post_bad = dispatch_http_for_test(
+        mut ns,
+        "POST /api/search HTTP/1.1\r\nHost: localhost\r\n\r\n{\"q\":\"ORG_HQ_CLASSIFIED\",\"grant_id\":\"invalid\"}",
+        now + 7,
+    )
+    assert(post_bad.contains("403 Forbidden"))
+    assert(post_bad.contains("\"error\":\"InvalidGrant\""))
+    assert(post_bad.contains("\"hits\":[]"))
+    assert(!post_bad.contains("TRANA_9944"))
+
+    // 6. GET /api/verify-deny MUST still fail closed 403 MissingGrant
+    let deny = dispatch_http_for_test(mut ns, "GET /api/verify-deny HTTP/1.1\r\nHost: localhost\r\n\r\n", now + 8)
+    assert(deny.contains("403 Forbidden"))
+    assert(deny.contains("MissingGrant"))
+}

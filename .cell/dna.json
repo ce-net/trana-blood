@@ -1,8 +1,8 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@2.2.0",
+  "id": "cell:trana@2.3.0",
   "name": "trana",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "license": "MIT OR Apache-2.0",
   "open_source": true,
   "forkable": true,
@@ -100,6 +100,10 @@
     { "name": "ExportSearchIndex", "capability": "trana:search.read", "http_method": "GET", "http_path": "/api/search/index" },
     { "name": "PublicFeed", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/feed" },
     { "name": "UploadVoiceNote", "capability": "trana:chat.post", "http_method": "POST", "http_path": "/api/voice" },
-    { "name": "StreamVoiceNote", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/voice/:cid" }
+    { "name": "StreamVoiceNote", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/voice/:cid" },
+    { "name": "DiscoverForYou", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/discover" },
+    { "name": "RecordEngagement", "capability": "trana:learn.read", "http_method": "POST", "http_path": "/api/feed/engage" },
+    { "name": "PublishContentPack", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/feed/packs/publish" },
+    { "name": "IngestContentPack", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/feed/packs/ingest" }
   ]
 }

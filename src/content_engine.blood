@@ -1,0 +1,1960 @@
+namespace trana
+
+// =============================================================================
+// Distributed Content & Curiosity Engine for Trana (Pure Blood 0.0.23)
+// - Rich seeded catalog: 6 real 3D Cinema episodes (07..12), 6 playable 60 FPS
+//   mini-labs, 3 punchy visual shorts, 3 playable ce-net game showcases,
+//   1 live studio card, and 5 builder quests.
+// - Transparent, deterministic multi-signal curiosity ranker with exploration
+//   picks, anti-filter-bubble novelty, skip demotion, and honest explanations.
+// - Anti-farming XP / Level / Rank progression + automatic Quest completion.
+// - Tamper-proof BLAKE3 ContentPack publishing (`Right.MediaPublish`) and
+//   idempotent peer federation ingestion (`Right.FederateSync`).
+// =============================================================================
+
+/// Content presentation formats supported across Trana's unified discovery feed.
+@derive(Copy, Eq, std.Json)
+pub enum ContentFormat {
+    Cinema3D,
+    PlayableLab,
+    VisualShort,
+    PlayableGame,
+    LiveStreamCard,
+    BuilderQuest,
+}
+
+/// Learner & viewer engagement actions tracked by the Curiosity Engine.
+@derive(Copy, Eq, std.Json)
+pub enum EngageAction {
+    View,
+    WatchQuarter,
+    Complete,
+    Like,
+    Save,
+    SolveLab,
+    Remix,
+    Skip,
+}
+
+/// Timed chapter marker inside a 3D Cinema episode or structured build walkthrough.
+@derive(std.Json)
+pub struct ContentChapter {
+    pub start_s: u64,
+    pub title: str,
+}
+
+/// Unified content item spanning 3D Cinema episodes, 60 FPS Playable Labs,
+/// Visual Shorts, Playable ce-net Games, Live Stream cards, and Builder Quests.
+@derive(std.Json)
+pub struct ContentItem {
+    pub item_id: str,
+    pub cid: str,
+    pub format: ContentFormat,
+    pub title: str,
+    pub hook_line: str,
+    pub description: str,
+    pub creator: str,
+    pub space: str,
+    pub network: str,
+    pub topics: Vec<str>,
+    pub difficulty_level: u64,
+    pub duration_s: u64,
+    pub xp_reward: u64,
+    pub thumbnail_url: str,
+    pub player_url: str,
+    pub lab_id: str,
+    pub chapters: Vec<ContentChapter>,
+    pub likes: u64,
+    pub completions: u64,
+    pub views: u64,
+    pub craft_score: u64,
+    pub created_at_s: u64,
+}
+
+/// Actionable builder quest that auto-completes on matching learner engagement.
+@derive(std.Json)
+pub struct QuestSpec {
+    pub quest_id: str,
+    pub title: str,
+    pub hook: str,
+    pub target_action: EngageAction,
+    pub target_topic: str,
+    pub target_item_id: str,
+    pub xp_bonus: u64,
+    pub badge_name: str,
+}
+
+/// Per-topic curiosity affinity and mastery progress for a learner.
+@derive(std.Json)
+pub struct LearnerTopicStat {
+    pub topic: str,
+    pub score: u64,
+    pub completions: u64,
+}
+
+/// Persistent learner profile tracking XP, rank, streaks, history, and topic stats.
+@derive(std.Json)
+pub struct LearnerProfile {
+    pub account_id: str,
+    pub xp: u64,
+    pub level: u64,
+    pub rank_title: str,
+    pub streak_days: u64,
+    pub last_active_day: u64,
+    pub completed_items: Vec<str>,
+    pub solved_labs: Vec<str>,
+    pub liked_items: Vec<str>,
+    pub saved_items: Vec<str>,
+    pub skipped_items: Vec<str>,
+    pub completed_quests: Vec<str>,
+    pub topic_stats: Vec<LearnerTopicStat>,
+}
+
+/// Transparent recommendation card with deterministic numeric score and honest explanation.
+@derive(std.Json)
+pub struct RecommendedCard {
+    pub item: ContentItem,
+    pub score: u64,
+    pub why_recommended: str,
+    pub exploration_pick: bool,
+    pub already_completed: bool,
+}
+
+/// Receipt returned after recording a learner engagement event.
+@derive(std.Json)
+pub struct EngagementReceipt {
+    pub ok: bool,
+    pub account_id: str,
+    pub item_id: str,
+    pub action: EngageAction,
+    pub xp_earned: u64,
+    pub total_xp: u64,
+    pub level: u64,
+    pub rank_title: str,
+    pub leveled_up: bool,
+    pub completed_quest_ids: Vec<str>,
+    pub new_likes: u64,
+    pub new_completions: u64,
+}
+
+/// Tamper-proof, BLAKE3 content-addressed bundle of ContentItems and QuestSpecs
+/// shareable across any peered ce-net node or community fork.
+@derive(std.Json)
+pub struct ContentPack {
+    pub pack_id: str,
+    pub title: str,
+    pub description: str,
+    pub publisher: str,
+    pub source_network: str,
+    pub items: Vec<ContentItem>,
+    pub quests: Vec<QuestSpec>,
+    pub pack_cid: str,
+    pub published_at_s: u64,
+}
+
+/// Result summary returned after verifying and ingesting a remote ContentPack.
+@derive(std.Json)
+pub struct ContentPackIngestResp {
+    pub ok: bool,
+    pub pack_id: str,
+    pub pack_cid: str,
+    pub added_items: u64,
+    pub skipped_duplicates: u64,
+    pub added_quests: u64,
+}
+
+/// Complete state of the Distributed Content & Curiosity Engine on a Trana node.
+@derive(std.Json)
+pub struct ContentEngineState {
+    pub items: Vec<ContentItem>,
+    pub quests: Vec<QuestSpec>,
+    pub profiles: Vec<LearnerProfile>,
+    pub packs: Vec<ContentPack>,
+    pub total_engagements: u64,
+}
+
+// =============================================================================
+// Internal Helpers (prefixed `ce_` to avoid any collision inside `namespace trana`)
+// =============================================================================
+
+priv fn ce_hex_nibble(n: u8) -> str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+priv fn ce_bytes32_to_hex(digest: [u8; 32]) -> str {
+    let out = ""
+    for i in 0..32 {
+        let b: u8 = digest[i]
+        let hi: u8 = b / 16
+        let lo: u8 = b % 16
+        out.push(ce_hex_nibble(hi))
+        out.push(ce_hex_nibble(lo))
+    }
+    out
+}
+
+priv fn ce_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn ce_str_lt(a: str, b: str) -> bool {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba != bb {
+            return ba < bb
+        }
+    }
+    a.len() < b.len()
+}
+
+priv fn ce_abs_diff_u64(a: u64, b: u64) -> u64 {
+    if a >= b { a - b } else { b - a }
+}
+
+priv fn ce_vec_has_str_ci(xs: Vec<str>, target: str) -> bool {
+    let t = ce_lower(target.trim())
+    if t.is_empty() {
+        return false
+    }
+    for x in xs {
+        if ce_lower(x.trim()) == t {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ce_vec_remove_str(xs: Vec<str>, target: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs {
+        if x != target {
+            out.push(x.clone())
+        }
+    }
+    out
+}
+
+priv fn ce_buf_push_str_framed(mut buf: std.bytes.Bytes, s: str) {
+    buf.push_u64(s.len())
+    buf.push_byte(58)
+    buf.push_str(s)
+    buf.push_byte(10)
+}
+
+priv fn ce_buf_push_u64_framed(mut buf: std.bytes.Bytes, v: u64) {
+    buf.push_byte(35)
+    buf.push_u64(v)
+    buf.push_byte(10)
+}
+
+// =============================================================================
+// Public Format / Action Naming & Content-Addressing Utilities
+// =============================================================================
+
+pub fn content_format_name(fmt: ContentFormat) -> str {
+    match fmt {
+        .Cinema3D => "Cinema3D",
+        .PlayableLab => "PlayableLab",
+        .VisualShort => "VisualShort",
+        .PlayableGame => "PlayableGame",
+        .LiveStreamCard => "LiveStreamCard",
+        .BuilderQuest => "BuilderQuest",
+    }
+}
+
+pub fn parse_content_format(raw: str) -> Option<ContentFormat> {
+    let k = ce_lower(raw.trim())
+    if k == "cinema3d" || k == "cinema" || k == "cinema-3d" || k == "cinema_3d" || k == "3d" {
+        return .Some(ContentFormat.Cinema3D)
+    }
+    if k == "playablelab" || k == "lab" || k == "labs" || k == "playable-lab" || k == "playable_lab" {
+        return .Some(ContentFormat.PlayableLab)
+    }
+    if k == "visualshort" || k == "short" || k == "shorts" || k == "visual-short" || k == "visual_short" {
+        return .Some(ContentFormat.VisualShort)
+    }
+    if k == "playablegame" || k == "game" || k == "games" || k == "playable-game" || k == "playable_game" {
+        return .Some(ContentFormat.PlayableGame)
+    }
+    if k == "livestreamcard" || k == "live" || k == "stream" || k == "live-stream" || k == "live_stream" {
+        return .Some(ContentFormat.LiveStreamCard)
+    }
+    if k == "builderquest" || k == "quest" || k == "quests" || k == "builder-quest" || k == "builder_quest" {
+        return .Some(ContentFormat.BuilderQuest)
+    }
+    .None
+}
+
+pub fn engage_action_name(action: EngageAction) -> str {
+    match action {
+        .View => "View",
+        .WatchQuarter => "WatchQuarter",
+        .Complete => "Complete",
+        .Like => "Like",
+        .Save => "Save",
+        .SolveLab => "SolveLab",
+        .Remix => "Remix",
+        .Skip => "Skip",
+    }
+}
+
+pub fn parse_engage_action(raw: str) -> Option<EngageAction> {
+    let k = ce_lower(raw.trim())
+    if k == "view" {
+        return .Some(EngageAction.View)
+    }
+    if k == "watchquarter" || k == "watch_quarter" || k == "watch-quarter" || k == "quarter" {
+        return .Some(EngageAction.WatchQuarter)
+    }
+    if k == "complete" || k == "completed" || k == "finish" {
+        return .Some(EngageAction.Complete)
+    }
+    if k == "like" || k == "liked" {
+        return .Some(EngageAction.Like)
+    }
+    if k == "save" || k == "saved" || k == "bookmark" {
+        return .Some(EngageAction.Save)
+    }
+    if k == "solvelab" || k == "solve_lab" || k == "solve-lab" || k == "solve" {
+        return .Some(EngageAction.SolveLab)
+    }
+    if k == "remix" || k == "fork" {
+        return .Some(EngageAction.Remix)
+    }
+    if k == "skip" || k == "skipped" || k == "pass" {
+        return .Some(EngageAction.Skip)
+    }
+    .None
+}
+
+priv fn ce_format_label(fmt: ContentFormat) -> str {
+    match fmt {
+        .Cinema3D => "Interactive 3D Cinema episode",
+        .PlayableLab => "60 FPS playable mini-lab",
+        .VisualShort => "60s visual breakdown",
+        .PlayableGame => "playable ce-net game",
+        .LiveStreamCard => "live builder studio",
+        .BuilderQuest => "builder quest",
+    }
+}
+
+/// Deterministic domain-separated BLAKE3 CID for an individual ContentItem.
+pub fn compute_content_item_cid(
+    item_id: str,
+    format: ContentFormat,
+    title: str,
+    player_url: str,
+    lab_id: str,
+) -> str {
+    let buf = std.bytes.Bytes.new()
+    ce_buf_push_str_framed(mut buf, item_id)
+    ce_buf_push_str_framed(mut buf, content_format_name(format))
+    ce_buf_push_str_framed(mut buf, title)
+    ce_buf_push_str_framed(mut buf, player_url)
+    ce_buf_push_str_framed(mut buf, lab_id)
+    let h = std.hash.Blake3.derive_key("trana.content_item.v1")
+    h.update(buf.view_of())
+    let digest = h.finish()
+    let hex = ce_bytes32_to_hex(digest)
+    "cid:item-$hex"
+}
+
+// =============================================================================
+// XP, Level & Rank Progression
+// =============================================================================
+
+/// Compute learner level from total XP.
+/// Level 1: 0..99, Level 2: 100..249, Level 3: 250..499,
+/// Level 4: 500..849, Level 5: 850..1299, Level 6+: 1300+ (+350 per level).
+pub fn level_for_xp(xp: u64) -> u64 {
+    if xp < 100 {
+        return 1
+    }
+    if xp < 250 {
+        return 2
+    }
+    if xp < 500 {
+        return 3
+    }
+    if xp < 850 {
+        return 4
+    }
+    if xp < 1300 {
+        return 5
+    }
+    6 + ((xp - 1300) / 350)
+}
+
+/// Compute learner rank title from total XP.
+pub fn rank_for_xp(xp: u64) -> str {
+    let lvl = level_for_xp(xp)
+    if lvl <= 1 {
+        return "Curious Explorer"
+    }
+    if lvl == 2 {
+        return "Lab Tinkerer"
+    }
+    if lvl == 3 {
+        return "3D World Builder"
+    }
+    if lvl == 4 {
+        return "Game Maker"
+    }
+    if lvl == 5 {
+        return "Young Founder"
+    }
+    "Mesh Architect"
+}
+
+// =============================================================================
+// Rich Seeded Catalog (`seed_content_engine`)
+// =============================================================================
+
+priv fn ce_finalize_seeded_item(move item: ContentItem) -> ContentItem {
+    let cid = compute_content_item_cid(item.item_id, item.format, item.title, item.player_url, item.lab_id)
+    let out = item
+    out.cid = move cid
+    out
+}
+
+/// Seed the complete Trana Content & Curiosity Engine catalog:
+/// - All 6 real Interactive 3D Cinema episodes (`cinema-07` .. `cinema-12`) matching
+///   `trana-video-stage/site/videos.json`
+/// - All 6 interactive 60 FPS Playable Mini-Labs (`voxel-physics`, `rocket-orbit`,
+///   `robot-pwm`, `weekend-biz`, `ai-gradient`, `planet-gravity`)
+/// - 3 punchy 60s Visual Shorts
+/// - 3 playable ce-net Game Showcases (`Everbrick 3D Physics`, `Ridgeworks`, `The Dungeon`)
+/// - 1 Live Studio card
+/// - 5 Builder Quests
+pub fn seed_content_engine(network_id: str, now_s: u64) -> ContentEngineState {
+    let net = if network_id.trim().is_empty() { "ce-net-main" } else { network_id.trim() }
+    let items: Vec<ContentItem> = []
+
+    // --- 6 Real Interactive 3D Cinema Episodes (07..12) ---
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-07",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "1 Human vs 1,000,000 Robots in 24 Hours",
+        hook_line: "One human with a shovel vs 1,000,000 robots sharing one map — watch what breaks when robot #13 arrives!",
+        description: "One builder has a shovel. A million robots have the same map. Which side gets water to the blue door first? Watch what happens when robot thirteen turns up. Interactive 3D animation with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["robotics", "3d", "cinema", "automation"],
+        difficulty_level: 1,
+        duration_s: 865,
+        xp_reward: 90,
+        thumbnail_url: "/cinema/07/07.jpg",
+        player_url: "/cinema/07/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The yellow bucket" },
+            ContentChapter { start_s: 241, title: "The first minute" },
+            ContentChapter { start_s: 459, title: "A better mistake" },
+            ContentChapter { start_s: 624, title: "One answer" },
+            ContentChapter { start_s: 762, title: "The last street" },
+        ],
+        likes: 18,
+        completions: 11,
+        views: 142,
+        craft_score: 97,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-08",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "From a Tiny House to a Machine Bigger Than the Sun",
+        hook_line: "One brass hinge on a roof scales all the way to a solar megastructure bigger than the Sun — where does engineering break?",
+        description: "A brass hinge on a roof is the first step toward a solar collector bigger than the Sun. At what scale does fixing a single panel become the hard part? Interactive 3D cinema episode with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["space", "energy", "physics", "3d", "cinema"],
+        difficulty_level: 2,
+        duration_s: 973,
+        xp_reward: 100,
+        thumbnail_url: "/cinema/08/08.jpg",
+        player_url: "/cinema/08/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The black square" },
+            ContentChapter { start_s: 80, title: "A house that fits through a door" },
+            ContentChapter { start_s: 254, title: "The shipyard" },
+            ContentChapter { start_s: 454, title: "A million cities" },
+            ContentChapter { start_s: 685, title: "Inside the swarm" },
+            ContentChapter { start_s: 902, title: "The way home" },
+        ],
+        likes: 24,
+        completions: 14,
+        views: 188,
+        craft_score: 98,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-09",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "What If Everyone on Earth Lived in One Building?",
+        hook_line: "All 8 billion humans under ONE roof — follow Mina's morning commute and the wild water & food supply puzzle!",
+        description: "Mina has a model boat to get to school. Follow her commute inside a building that houses everyone on Earth, then follow the water and food that have to reach her floor. Interactive 3D animation with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["architecture", "engineering", "3d", "cinema"],
+        difficulty_level: 1,
+        duration_s: 759,
+        xp_reward: 85,
+        thumbnail_url: "/cinema/09/09.jpg",
+        player_url: "/cinema/09/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The red backpack" },
+            ContentChapter { start_s: 141, title: "The shape of eight billion" },
+            ContentChapter { start_s: 299, title: "Fifteen minutes" },
+            ContentChapter { start_s: 451, title: "The floor we forgot" },
+            ContentChapter { start_s: 603, title: "What comes through the door" },
+            ContentChapter { start_s: 766, title: "First across" },
+        ],
+        likes: 16,
+        completions: 9,
+        views: 131,
+        craft_score: 95,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-10",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "Earth After 1,000 Years With and Without Humans",
+        hook_line: "Same rain, two subway stations, 1,000 years — watch one brass strip decide which world survives!",
+        description: "The same rain falls on two subway stations. One station has a maintenance crew. Watch a single brass strip on the stairs as a thousand years pass. Interactive 3D thought experiment with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["science", "nature", "future", "3d", "cinema"],
+        difficulty_level: 2,
+        duration_s: 971,
+        xp_reward: 95,
+        thumbnail_url: "/cinema/10/10.jpg",
+        player_url: "/cinema/10/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The last dry morning" },
+            ContentChapter { start_s: 117, title: "One day underground" },
+            ContentChapter { start_s: 279, title: "The first anniversary" },
+            ContentChapter { start_s: 435, title: "The year both stations close" },
+            ContentChapter { start_s: 676, title: "A hundred wet winters" },
+            ContentChapter { start_s: 879, title: "The next train" },
+        ],
+        likes: 19,
+        completions: 10,
+        views: 156,
+        craft_score: 96,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-11",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "What Could 8 Billion People Build in One Day?",
+        hook_line: "8 billion builders, 24 hours on the clock, and ONE narrow bridge deciding how many towns get built before the rain!",
+        description: "Eight billion people have one day to build. A truck, a saw and a narrow bridge decide how many rooms are ready when the rain starts. Interactive 3D animation with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["engineering", "megastructures", "business", "3d", "cinema"],
+        difficulty_level: 2,
+        duration_s: 812,
+        xp_reward: 90,
+        thumbnail_url: "/cinema/11/11.jpg",
+        player_url: "/cinema/11/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The last roof" },
+            ContentChapter { start_s: 141, title: "A town in a box" },
+            ContentChapter { start_s: 310, title: "The crossing" },
+            ContentChapter { start_s: 452, title: "Everybody joins in" },
+            ContentChapter { start_s: 582, title: "The swap" },
+            ContentChapter { start_s: 777, title: "The last street" },
+        ],
+        likes: 17,
+        completions: 10,
+        views: 139,
+        craft_score: 95,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "cinema-12",
+        cid: "",
+        format: ContentFormat.Cinema3D,
+        title: "What If We Built the Same City on All 8 Planets?",
+        hook_line: "Where do you even put the floor on Saturn? Tour floating Venus streets, Mars workshops, and every planet in 3D!",
+        description: "Where would you put the floor of a city on Saturn? Visit the workshops, floating homes and rotating streets of an imagined solar system. Interactive 3D episode with original music by Leif Adamec Rydenfalk.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["space", "planets", "physics", "3d", "cinema"],
+        difficulty_level: 2,
+        duration_s: 1028,
+        xp_reward: 110,
+        thumbnail_url: "/cinema/12/12.jpg",
+        player_url: "/cinema/12/Live.html",
+        lab_id: "",
+        chapters: [
+            ContentChapter { start_s: 0, title: "The missing ground" },
+            ContentChapter { start_s: 80, title: "Mercury - A town in shadow" },
+            ContentChapter { start_s: 219, title: "Venus - The flying street" },
+            ContentChapter { start_s: 371, title: "Earth - Open the door" },
+            ContentChapter { start_s: 459, title: "Mars - The dirty door" },
+            ContentChapter { start_s: 574, title: "Jupiter - Turn the street" },
+            ContentChapter { start_s: 736, title: "Uranus - Where is north?" },
+            ContentChapter { start_s: 843, title: "Neptune - Four hours each way" },
+            ContentChapter { start_s: 929, title: "Saturn - The first workshop" },
+        ],
+        likes: 27,
+        completions: 16,
+        views: 214,
+        craft_score: 99,
+        created_at_s: now_s,
+    }))
+
+    // --- 6 Interactive 60 FPS Playable Mini-Labs ---
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-voxel-physics",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "Smash a 3D Voxel Tower: Build Your Own 60 FPS Physics Engine",
+        hook_line: "Fire a wrecking sphere into a 500-brick tower, tweak gravity and bounce live, and master real game physics!",
+        description: "Drag gravity, restitution, and launch velocity sliders in a real 60 FPS voxel collapse sandbox. Learn impulse collision, integration steps, and how game engines stay buttery smooth.",
+        creator: "acct:leif",
+        space: "games",
+        network: net.clone(),
+        topics: ["games", "3d", "coding", "physics"],
+        difficulty_level: 1,
+        duration_s: 240,
+        xp_reward: 80,
+        thumbnail_url: "/cinema/07/07.jpg",
+        player_url: "/#lab/voxel-physics",
+        lab_id: "voxel-physics",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Stack the voxel tower" },
+            ContentChapter { start_s: 80, title: "Tune gravity & restitution" },
+            ContentChapter { start_s: 160, title: "Beat the 80% collapse challenge" },
+        ],
+        likes: 22,
+        completions: 15,
+        views: 175,
+        craft_score: 98,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-rocket-orbit",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "Escape Earth Gravity: Tune Rocket Thrust & Reach Orbit",
+        hook_line: "Dial rocket thrust, pitch angle, and fuel mass to sling your spacecraft into stable orbit without burning up!",
+        description: "Live orbital mechanics simulator: fight atmospheric drag, time your gravity turn, and hit circular orbital velocity before your fuel tank runs dry.",
+        creator: "acct:kindly",
+        space: "learn",
+        network: net.clone(),
+        topics: ["space", "physics", "rockets", "engineering"],
+        difficulty_level: 2,
+        duration_s: 300,
+        xp_reward: 100,
+        thumbnail_url: "/cinema/08/08.jpg",
+        player_url: "/#lab/rocket-orbit",
+        lab_id: "rocket-orbit",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Thrust-to-weight liftoff" },
+            ContentChapter { start_s: 100, title: "The gravity turn" },
+            ContentChapter { start_s: 200, title: "Circularize into stable orbit" },
+        ],
+        likes: 21,
+        completions: 12,
+        views: 164,
+        craft_score: 97,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-robot-pwm",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "Overclock a Robot Wheel Without Blowing the Fuse (Ohm's Law + PWM)",
+        hook_line: "Crank voltage and PWM duty cycle to max RPM right on the edge of the 10A fuse — real robotics math made playable!",
+        description: "Control a DC robot drive wheel with live V = I * R current telemetry, stall torque heat, and pulse-width modulation. Hit target speed without popping the fuse.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["robotics", "electronics", "hardware", "engineering"],
+        difficulty_level: 2,
+        duration_s: 240,
+        xp_reward: 75,
+        thumbnail_url: "/cinema/07/07.jpg",
+        player_url: "/#lab/robot-pwm",
+        lab_id: "robot-pwm",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Wire up V = I * R" },
+            ContentChapter { start_s: 90, title: "Pulse-width speed control" },
+            ContentChapter { start_s: 170, title: "Survive stall current spikes" },
+        ],
+        likes: 15,
+        completions: 9,
+        views: 118,
+        craft_score: 96,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-weekend-biz",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "$0 to First $500 Weekend Business Simulator",
+        hook_line: "Pick a product, set your price, dodge surprise supply shocks, and bank $500 real profit by Sunday night!",
+        description: "Interactive founder simulator teaching unit economics, customer discovery, pricing margin, and fast iteration without risking a dime.",
+        creator: "acct:kindly",
+        space: "business",
+        network: net.clone(),
+        topics: ["business", "founder", "money", "strategy"],
+        difficulty_level: 1,
+        duration_s: 300,
+        xp_reward: 120,
+        thumbnail_url: "/cinema/11/11.jpg",
+        player_url: "/#lab/weekend-biz",
+        lab_id: "weekend-biz",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Find 3 real customers" },
+            ContentChapter { start_s: 100, title: "Price for real margin" },
+            ContentChapter { start_s: 200, title: "Scale to $500 weekend profit" },
+        ],
+        likes: 25,
+        completions: 17,
+        views: 192,
+        craft_score: 97,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-ai-gradient",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "Train an AI Brain Live: Drop the Marble Down Gradient Descent",
+        hook_line: "Tweak learning rate and watch the marble nail the valley floor or explode off screen — see how real AI learns!",
+        description: "Hands-on visual neural loss landscape: adjust learning rate, momentum, and noise to guide gradient descent straight into the global minimum.",
+        creator: "acct:kindly",
+        space: "learn",
+        network: net.clone(),
+        topics: ["ai", "math", "coding", "science"],
+        difficulty_level: 3,
+        duration_s: 270,
+        xp_reward: 90,
+        thumbnail_url: "/cinema/10/10.jpg",
+        player_url: "/#lab/ai-gradient",
+        lab_id: "ai-gradient",
+        chapters: [
+            ContentChapter { start_s: 0, title: "What is a loss curve?" },
+            ContentChapter { start_s: 90, title: "Learning rate explosions" },
+            ContentChapter { start_s: 180, title: "Escape local minima with momentum" },
+        ],
+        likes: 19,
+        completions: 11,
+        views: 148,
+        craft_score: 96,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "lab-planet-gravity",
+        cid: "",
+        format: ContentFormat.PlayableLab,
+        title: "How High Could You Jump on All 8 Planets? Live Drop Lab",
+        hook_line: "Jump 3x higher on Mars, get pinned on Jupiter, and compare gravity across all 8 planets side by side in real time!",
+        description: "Drop balls, launch jumps, and test architectural bridges across Mercury through Neptune using real surface gravity constants.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["space", "planets", "physics", "science"],
+        difficulty_level: 1,
+        duration_s: 180,
+        xp_reward: 75,
+        thumbnail_url: "/cinema/12/12.jpg",
+        player_url: "/#lab/planet-gravity",
+        lab_id: "planet-gravity",
+        chapters: [
+            ContentChapter { start_s: 0, title: "Earth baseline jump" },
+            ContentChapter { start_s: 60, title: "Mars vs Jupiter gravity shock" },
+            ContentChapter { start_s: 120, title: "Pass the 8-planet drop quiz" },
+        ],
+        likes: 20,
+        completions: 14,
+        views: 162,
+        craft_score: 95,
+        created_at_s: now_s,
+    }))
+
+    // --- 3 Punchy 60s Visual Shorts ---
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "short-50-lines-physics",
+        cid: "",
+        format: ContentFormat.VisualShort,
+        title: "Why 50 Lines of Math Makes Bricks Collapse Like Real Life",
+        hook_line: "Two lines of velocity + one collision bounce = a full 3D destruction engine explained in 58 seconds!",
+        description: "Fast visual breakdown of symplectic Euler integration and impulse bounce — the tiny math loop powering real 3D physics games.",
+        creator: "acct:leif",
+        space: "games",
+        network: net.clone(),
+        topics: ["games", "coding", "physics", "3d"],
+        difficulty_level: 1,
+        duration_s: 58,
+        xp_reward: 35,
+        thumbnail_url: "/cinema/07/07.jpg",
+        player_url: "/cinema/07/Live.html",
+        lab_id: "",
+        chapters: [],
+        likes: 14,
+        completions: 18,
+        views: 210,
+        craft_score: 90,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "short-10-dollar-product",
+        cid: "",
+        format: ContentFormat.VisualShort,
+        title: "How a 14-Year-Old Turned a $10 Prototype Into 100 Orders",
+        hook_line: "Forget waiting for investors — sell 1 ugly prototype to 1 real customer first and watch the flywheel spin!",
+        description: "A 60-second founder playbook on validating real demand before spending a week designing a logo.",
+        creator: "acct:kindly",
+        space: "business",
+        network: net.clone(),
+        topics: ["business", "founder", "money"],
+        difficulty_level: 1,
+        duration_s: 60,
+        xp_reward: 35,
+        thumbnail_url: "/cinema/11/11.jpg",
+        player_url: "/cinema/11/Live.html",
+        lab_id: "",
+        chapters: [],
+        likes: 16,
+        completions: 21,
+        views: 235,
+        craft_score: 91,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "short-cots-battery-secret",
+        cid: "",
+        format: ContentFormat.VisualShort,
+        title: "Why Every Power Tool Uses the Exact Same $2 Battery Cells",
+        hook_line: "Stop reinventing custom hardware — crack open the COTS secret that slashes robot prototype cost by 80%!",
+        description: "Learn why great hardware engineers build with pre-certified off-the-shelf 18650/21700 packs and standard connectors first.",
+        creator: "acct:leif",
+        space: "learn",
+        network: net.clone(),
+        topics: ["robotics", "hardware", "electronics", "engineering"],
+        difficulty_level: 1,
+        duration_s: 55,
+        xp_reward: 35,
+        thumbnail_url: "/cinema/08/08.jpg",
+        player_url: "/cinema/08/Live.html",
+        lab_id: "",
+        chapters: [],
+        likes: 13,
+        completions: 15,
+        views: 184,
+        craft_score: 92,
+        created_at_s: now_s,
+    }))
+
+    // --- 3 Playable ce-net Game Showcases ---
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "game-everbrick-3d",
+        cid: "",
+        format: ContentFormat.PlayableGame,
+        title: "Everbrick 3D Physics",
+        hook_line: "Build towering Vitruvian cities, trigger tectonic quakes, and watch thousands of physical bricks collide in Pure Blood!",
+        description: "ce-net flagship 3D voxel-and-brick world engine with real structural load physics, coastal cities, and remixable open blueprints.",
+        creator: "acct:leif",
+        space: "games",
+        network: net.clone(),
+        topics: ["games", "3d", "physics", "architecture"],
+        difficulty_level: 1,
+        duration_s: 600,
+        xp_reward: 100,
+        thumbnail_url: "/cinema/09/09.jpg",
+        player_url: "ce://everbrick",
+        lab_id: "",
+        chapters: [],
+        likes: 31,
+        completions: 19,
+        views: 268,
+        craft_score: 98,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "game-ridgeworks",
+        cid: "",
+        format: ContentFormat.PlayableGame,
+        title: "Ridgeworks",
+        hook_line: "Carve mountain passes, wire up hydro turbines, and automate alpine factory logistics across a living 3D valley!",
+        description: "Playable ce-net engineering and automation sandbox built for systems thinkers who love factories, bridges, and power grids.",
+        creator: "acct:leif",
+        space: "games",
+        network: net.clone(),
+        topics: ["games", "engineering", "automation", "megastructures"],
+        difficulty_level: 2,
+        duration_s: 600,
+        xp_reward: 100,
+        thumbnail_url: "/cinema/11/11.jpg",
+        player_url: "ce://ridgeworks",
+        lab_id: "",
+        chapters: [],
+        likes: 23,
+        completions: 13,
+        views: 195,
+        craft_score: 96,
+        created_at_s: now_s,
+    }))
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "game-the-dungeon",
+        cid: "",
+        format: ContentFormat.PlayableGame,
+        title: "The Dungeon",
+        hook_line: "Step into community-built rooms on play.ce-net.com, outsmart puzzles, and publish your own playable room!",
+        description: "Live multiplayer dungeon crawler hosted on ce-net where players explore Vitruvian rooms and build new chambers with Foreman.",
+        creator: "acct:leif",
+        space: "games",
+        network: net.clone(),
+        topics: ["games", "coding", "adventure", "3d"],
+        difficulty_level: 2,
+        duration_s: 600,
+        xp_reward: 95,
+        thumbnail_url: "/cinema/10/10.jpg",
+        player_url: "https://play.ce-net.com",
+        lab_id: "",
+        chapters: [],
+        likes: 26,
+        completions: 16,
+        views: 240,
+        craft_score: 95,
+        created_at_s: now_s,
+    }))
+
+    // --- 1 Live Studio Showcase Card ---
+
+    items.push(ce_finalize_seeded_item(ContentItem {
+        item_id: "live-foreman-studio",
+        cid: "",
+        format: ContentFormat.LiveStreamCard,
+        title: "LIVE: Build a Playable 3D Game From Scratch With Kindly & Foreman",
+        hook_line: "Jump into the live builder room, drop your game idea in chat, and watch Foreman ship a live ce:// prototype!",
+        description: "Interactive creator stream combining Kindly AI mentoring, Blood physics cells, and instant community remixing.",
+        creator: "acct:kindly",
+        space: "global",
+        network: net,
+        topics: ["games", "ai", "coding", "live"],
+        difficulty_level: 1,
+        duration_s: 1800,
+        xp_reward: 65,
+        thumbnail_url: "/cinema/12/12.jpg",
+        player_url: "ce://trana",
+        lab_id: "",
+        chapters: [],
+        likes: 12,
+        completions: 8,
+        views: 120,
+        craft_score: 93,
+        created_at_s: now_s,
+    }))
+
+    // --- 5 Exciting Builder Quests ---
+
+    let quests: Vec<QuestSpec> = [
+        QuestSpec {
+            quest_id: "quest-first-cinema",
+            title: "3D Cinema Explorer",
+            hook: "Finish any Interactive 3D Cinema episode to unlock your Explorer badge and +50 bonus XP!",
+            target_action: EngageAction.Complete,
+            target_topic: "cinema",
+            target_item_id: "",
+            xp_bonus: 50,
+            badge_name: "3D Cinema Pioneer",
+        },
+        QuestSpec {
+            quest_id: "quest-voxel-smasher",
+            title: "Physics Tower Smasher",
+            hook: "Beat the 3D Voxel Physics mini-lab to earn your first 60 FPS Game Physics badge!",
+            target_action: EngageAction.SolveLab,
+            target_topic: "",
+            target_item_id: "lab-voxel-physics",
+            xp_bonus: 60,
+            badge_name: "60 FPS Physics Breaker",
+        },
+        QuestSpec {
+            quest_id: "quest-orbit-commander",
+            title: "Orbit Commander",
+            hook: "Solve any Space mini-lab without burning up on reentry for +75 bonus XP!",
+            target_action: EngageAction.SolveLab,
+            target_topic: "space",
+            target_item_id: "",
+            xp_bonus: 75,
+            badge_name: "Orbital Engineer",
+        },
+        QuestSpec {
+            quest_id: "quest-weekend-founder",
+            title: "First $500 Founder",
+            hook: "Beat the $0 to $500 Weekend Business Simulator and launch your founder streak!",
+            target_action: EngageAction.SolveLab,
+            target_topic: "business",
+            target_item_id: "lab-weekend-biz",
+            xp_bonus: 90,
+            badge_name: "Weekend Founder",
+        },
+        QuestSpec {
+            quest_id: "quest-mesh-remixer",
+            title: "Remix & Ship on ce-net",
+            hook: "Remix any game, mini-lab, or 3D episode into your own open-source ce-net build!",
+            target_action: EngageAction.Remix,
+            target_topic: "",
+            target_item_id: "",
+            xp_bonus: 80,
+            badge_name: "Open Mesh Remixer",
+        },
+    ]
+
+    ContentEngineState {
+        items: move items,
+        quests: move quests,
+        profiles: [],
+        packs: [],
+        total_engagements: 0,
+    }
+}
+
+// =============================================================================
+// Lookup & Profile Management
+// =============================================================================
+
+priv fn ce_find_item_idx(eng: ContentEngineState, item_id: str) -> Option<u64> {
+    let n = eng.items.len()
+    for i in 0..n {
+        if eng.items[i].item_id == item_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn ce_find_profile_idx(eng: ContentEngineState, account_id: str) -> Option<u64> {
+    let n = eng.profiles.len()
+    for i in 0..n {
+        if eng.profiles[i].account_id == account_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn find_content_item(eng: ContentEngineState, item_id: str) -> Option<ContentItem> {
+    for item in eng.items {
+        if item.item_id == item_id {
+            return .Some(item.clone())
+        }
+    }
+    .None
+}
+
+pub fn find_learner_profile(eng: ContentEngineState, account_id: str) -> Option<LearnerProfile> {
+    for p in eng.profiles {
+        if p.account_id == account_id {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+priv fn ce_default_profile(account_id: str, now_s: u64) -> LearnerProfile {
+    let day = now_s / 86400
+    LearnerProfile {
+        account_id: account_id.clone(),
+        xp: 0,
+        level: 1,
+        rank_title: rank_for_xp(0),
+        streak_days: 0,
+        last_active_day: day,
+        completed_items: [],
+        solved_labs: [],
+        liked_items: [],
+        saved_items: [],
+        skipped_items: [],
+        completed_quests: [],
+        topic_stats: [],
+    }
+}
+
+/// Fetch an existing learner profile or create and store a fresh Level 1 profile.
+pub fn get_or_create_learner_profile(
+    mut eng: ContentEngineState,
+    account_id: str,
+    now_s: u64,
+) -> LearnerProfile {
+    let clean_id = if account_id.trim().is_empty() { "acct:guest" } else { account_id.trim() }
+    let existing = find_learner_profile(eng, clean_id)
+    if existing is .Some(p) {
+        return p
+    }
+    let created = ce_default_profile(clean_id, now_s)
+    eng.profiles.push(created.clone())
+    created
+}
+
+priv fn ce_format_matches_filter(fmt: ContentFormat, filter_format: str) -> bool {
+    let f = ce_lower(filter_format.trim())
+    if f.is_empty() || f == "all" {
+        return true
+    }
+    if parse_content_format(f) is .Some(target) {
+        return fmt == target
+    }
+    ce_lower(content_format_name(fmt)) == f
+}
+
+priv fn ce_topic_matches_filter(item: ContentItem, filter_topic: str) -> bool {
+    let t = ce_lower(filter_topic.trim())
+    if t.is_empty() || t == "all" {
+        return true
+    }
+    if ce_lower(item.space.trim()) == t {
+        return true
+    }
+    ce_vec_has_str_ci(item.topics, t)
+}
+
+/// List content items filtered by optional format and/or topic (empty or `"all"` means unfiltered).
+pub fn list_content_items(
+    eng: ContentEngineState,
+    filter_format: str,
+    filter_topic: str,
+) -> Vec<ContentItem> {
+    let out: Vec<ContentItem> = []
+    for item in eng.items {
+        if ce_format_matches_filter(item.format, filter_format) && ce_topic_matches_filter(item, filter_topic) {
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
+// =============================================================================
+// Transparent Multi-Signal Curiosity Recommender
+// =============================================================================
+
+priv fn ce_get_topic_score(stats: Vec<LearnerTopicStat>, topic: str) -> u64 {
+    let t = ce_lower(topic.trim())
+    for st in stats {
+        if ce_lower(st.topic.trim()) == t {
+            return st.score
+        }
+    }
+    0
+}
+
+priv fn ce_recency_pts(created_at_s: u64, now_s: u64) -> u64 {
+    if now_s <= created_at_s {
+        return 30
+    }
+    let age_days = (now_s - created_at_s) / 86400
+    if age_days >= 30 {
+        0
+    } else {
+        30 - age_days
+    }
+}
+
+priv fn ce_card_outranks(a: RecommendedCard, b: RecommendedCard) -> bool {
+    if a.score != b.score {
+        return a.score > b.score
+    }
+    if a.item.craft_score != b.item.craft_score {
+        return a.item.craft_score > b.item.craft_score
+    }
+    ce_str_lt(a.item.item_id, b.item.item_id)
+}
+
+/// Deterministic, transparent multi-signal curiosity ranker combining:
+/// - Topic interest affinity from `LearnerProfile.topic_stats`
+/// - High craft boost for `PlayableLab`, `Cinema3D`, and `PlayableGame`
+/// - Difficulty fit matched against `learner.level`
+/// - Anti-filter-bubble curiosity exploration (`exploration_pick: true`) for
+///   high-craft untried topics so learners continuously discover new domains
+/// - Strong skip penalty and completed-item demotion keeping the feed fresh
+/// - Honest, human-readable `why_recommended` explanation string on every card
+pub fn recommend_for_learner(
+    eng: ContentEngineState,
+    account_id: str,
+    filter_format: str,
+    filter_topic: str,
+    limit: u64,
+    now_s: u64,
+) -> Vec<RecommendedCard> {
+    let clean_id = if account_id.trim().is_empty() { "acct:guest" } else { account_id.trim() }
+    let profile = match find_learner_profile(eng, clean_id) {
+        .Some(p) => p,
+        .None => ce_default_profile(clean_id, now_s),
+    }
+
+    let target_diff: u64 = if profile.level >= 4 {
+        4
+    } else if profile.level == 0 {
+        1
+    } else {
+        profile.level
+    }
+    let has_history = !profile.topic_stats.is_empty()
+
+    let scored: Vec<RecommendedCard> = []
+    for item in eng.items {
+        if !ce_format_matches_filter(item.format, filter_format) {
+            continue
+        }
+        if !ce_topic_matches_filter(item, filter_topic) {
+            continue
+        }
+
+        let already_completed = vec_has_str(profile.completed_items, item.item_id)
+            || vec_has_str(profile.solved_labs, item.item_id)
+        let is_skipped = vec_has_str(profile.skipped_items, item.item_id)
+
+        // 1. Craft quality signal (0..300)
+        let craft_pts: u64 = item.craft_score * 3
+
+        // 2. Interactive Playable / 3D Cinema format boost
+        let format_boost: u64 = match item.format {
+            .PlayableLab => 160,
+            .Cinema3D => 155,
+            .PlayableGame => 140,
+            .BuilderQuest => 110,
+            .LiveStreamCard => 95,
+            .VisualShort => 75,
+        }
+
+        // 3. Learner topic affinity signal
+        let total_topic_score: u64 = 0
+        let best_topic_score: u64 = 0
+        let best_topic = ""
+        for t in item.topics {
+            let s = ce_get_topic_score(profile.topic_stats, t)
+            total_topic_score += s
+            if s > best_topic_score {
+                best_topic_score = s
+                best_topic = t.clone()
+            }
+        }
+        let raw_affinity: u64 = total_topic_score * 6
+        let affinity_pts: u64 = if raw_affinity > 900 { 900 } else { raw_affinity }
+
+        // 4. Difficulty fit against learner level
+        let diff_gap = ce_abs_diff_u64(item.difficulty_level, target_diff)
+        let difficulty_pts: u64 = if diff_gap == 0 {
+            90
+        } else if diff_gap == 1 {
+            55
+        } else if diff_gap == 2 {
+            20
+        } else {
+            0
+        }
+
+        // 5. Curiosity exploration pick: high-craft untried topic so learner never hits a stale bubble
+        let exploration_pick: bool = if already_completed || is_skipped {
+            false
+        } else if has_history {
+            total_topic_score == 0 && item.craft_score >= 92
+        } else {
+            item.craft_score >= 98
+        }
+        let explore_pts: u64 = if exploration_pick {
+            if has_history { 185 } else { 40 }
+        } else {
+            0
+        }
+
+        // 6. Bounded community & recency signals
+        let raw_social: u64 = (item.likes * 2) + (item.completions * 3)
+        let social_pts: u64 = if raw_social > 60 { 60 } else { raw_social }
+        let fresh_pts: u64 = ce_recency_pts(item.created_at_s, now_s)
+
+        // 7. Tiered final score (overflow-free, strictly separates fresh > completed > skipped)
+        let final_score: u64 = if is_skipped {
+            1 + (craft_pts / 10)
+        } else if already_completed {
+            300 + (craft_pts / 2) + (format_boost / 2) + (affinity_pts / 4)
+        } else {
+            1000 + craft_pts + format_boost + affinity_pts + difficulty_pts + explore_pts + social_pts + fresh_pts
+        }
+
+        let fmt_label = ce_format_label(item.format)
+        let primary_topic = if item.topics.len() > 0 { item.topics[0].clone() } else { item.space.clone() }
+        let why = if is_skipped {
+            "Previously skipped - kept at the bottom in case you want another look"
+        } else if already_completed {
+            "Already completed - ready to replay or remix anytime"
+        } else if exploration_pick {
+            if has_history {
+                "Curiosity exploration pick: high-craft $fmt_label in an untried topic ($primary_topic)"
+            } else {
+                "Curiosity exploration pick: standout $fmt_label (craft ${item.craft_score}/100) to spark your first quest"
+            }
+        } else if affinity_pts > 0 {
+            "Matches your interest in $best_topic + $fmt_label tailored for Level ${profile.level}"
+        } else {
+            "Featured $fmt_label (craft ${item.craft_score}/100) matched to Level ${profile.level}"
+        }
+
+        scored.push(RecommendedCard {
+            item: item.clone(),
+            score: final_score,
+            why_recommended: move why,
+            exploration_pick: exploration_pick,
+            already_completed: already_completed,
+        })
+    }
+
+    // Deterministic selection sort: score DESC, craft_score DESC, item_id ASC
+    let n = scored.len()
+    let used: Vec<bool> = []
+    for _ in 0..n {
+        used.push(false)
+    }
+    let ranked: Vec<RecommendedCard> = []
+    let target_count = if limit > 0 && limit < n { limit } else { n }
+    for _ in 0..target_count {
+        let best_opt: Option<u64> = .None
+        for i in 0..n {
+            if !used[i] {
+                if best_opt is .Some(bi) {
+                    if ce_card_outranks(scored[i], scored[bi]) {
+                        best_opt = .Some(i)
+                    }
+                } else {
+                    best_opt = .Some(i)
+                }
+            }
+        }
+        if best_opt is .Some(winner) {
+            used[winner] = true
+            ranked.push(scored[winner].clone())
+        }
+    }
+    ranked
+}
+
+// =============================================================================
+// Engagement Recording, Anti-Farming XP & Quest Auto-Completion
+// =============================================================================
+
+priv fn ce_upsert_topic_stat(
+    mut stats: Vec<LearnerTopicStat>,
+    topic: str,
+    score_delta: u64,
+    completion_delta: u64,
+) {
+    let t = ce_lower(topic.trim())
+    if t.is_empty() {
+        return
+    }
+    let n = stats.len()
+    for i in 0..n {
+        if ce_lower(stats[i].topic.trim()) == t {
+            let cur = stats[i].clone()
+            stats[i] = LearnerTopicStat {
+                topic: cur.topic.clone(),
+                score: cur.score + score_delta,
+                completions: cur.completions + completion_delta,
+            }
+            return
+        }
+    }
+    stats.push(LearnerTopicStat {
+        topic: move t,
+        score: score_delta,
+        completions: completion_delta,
+    })
+}
+
+priv fn ce_penalize_topic_stat(mut stats: Vec<LearnerTopicStat>, topic: str, penalty: u64) {
+    let t = ce_lower(topic.trim())
+    if t.is_empty() {
+        return
+    }
+    let n = stats.len()
+    for i in 0..n {
+        if ce_lower(stats[i].topic.trim()) == t {
+            let cur = stats[i].clone()
+            let next_score = if cur.score > penalty { cur.score - penalty } else { 0 }
+            stats[i] = LearnerTopicStat {
+                topic: cur.topic.clone(),
+                score: next_score,
+                completions: cur.completions,
+            }
+            return
+        }
+    }
+}
+
+/// Record a learner engagement action, update item metrics and learner topic stats,
+/// award anti-farming XP, update streak/level/rank, and auto-complete matching Quests.
+pub fn record_engagement(
+    mut eng: ContentEngineState,
+    account_id: str,
+    item_id: str,
+    action: EngageAction,
+    now_s: u64,
+) -> EngagementReceipt fails { TranaError } {
+    let clean_acct = account_id.trim()
+    let clean_item = item_id.trim()
+    if clean_acct.is_empty() || clean_item.is_empty() {
+        fail .InvalidInput
+    }
+    let .Some(i_idx) = ce_find_item_idx(eng, clean_item) else {
+        fail .NotFound
+    }
+    let _ = get_or_create_learner_profile(mut eng, clean_acct, now_s)
+    let .Some(p_idx) = ce_find_profile_idx(eng, clean_acct) else {
+        fail .NotFound
+    }
+
+    let item = eng.items[i_idx].clone()
+    let profile = eng.profiles[p_idx].clone()
+    let old_level = profile.level
+
+    // Update active daily streak on non-Skip engagements
+    let is_skip = match action {
+        .Skip => true,
+        _ => false,
+    }
+    if !is_skip {
+        let day = now_s / 86400
+        if profile.streak_days == 0 {
+            profile.streak_days = 1
+            profile.last_active_day = day
+        } else if day == profile.last_active_day + 1 {
+            profile.streak_days += 1
+            profile.last_active_day = day
+        } else if day > profile.last_active_day + 1 {
+            profile.streak_days = 1
+            profile.last_active_day = day
+        }
+    }
+
+    let xp_earned: u64 = 0
+
+    match action {
+        .View => {
+            item.views += 1
+            for t in item.topics {
+                ce_upsert_topic_stat(mut profile.topic_stats, t, 3, 0)
+            }
+        },
+        .WatchQuarter => {
+            let already_done = vec_has_str(profile.completed_items, clean_item)
+                || vec_has_str(profile.solved_labs, clean_item)
+            if !already_done {
+                xp_earned += 5
+            }
+            for t in item.topics {
+                ce_upsert_topic_stat(mut profile.topic_stats, t, 6, 0)
+            }
+        },
+        .Complete => {
+            // Strict anti-farming: repeated Complete on the same item grants 0 XP & 0 extra completions
+            if !vec_has_str(profile.completed_items, clean_item) {
+                profile.completed_items.push(clean_item.clone())
+                profile.skipped_items = ce_vec_remove_str(profile.skipped_items, clean_item)
+                item.completions += 1
+                xp_earned += item.xp_reward
+                for t in item.topics {
+                    ce_upsert_topic_stat(mut profile.topic_stats, t, 25, 1)
+                }
+            }
+        },
+        .SolveLab => {
+            // Strict anti-farming: repeated SolveLab on the same item grants 0 XP & 0 extra completions
+            if !vec_has_str(profile.solved_labs, clean_item) {
+                profile.solved_labs.push(clean_item.clone())
+                profile.skipped_items = ce_vec_remove_str(profile.skipped_items, clean_item)
+                if !vec_has_str(profile.completed_items, clean_item) {
+                    profile.completed_items.push(clean_item.clone())
+                    item.completions += 1
+                    xp_earned += item.xp_reward
+                } else {
+                    // Already completed earlier via Complete -> small non-repeatable solve bonus only
+                    xp_earned += 25
+                }
+                for t in item.topics {
+                    ce_upsert_topic_stat(mut profile.topic_stats, t, 35, 1)
+                }
+            }
+        },
+        .Like => {
+            if !vec_has_str(profile.liked_items, clean_item) {
+                profile.liked_items.push(clean_item.clone())
+                profile.skipped_items = ce_vec_remove_str(profile.skipped_items, clean_item)
+                item.likes += 1
+                xp_earned += 5
+                for t in item.topics {
+                    ce_upsert_topic_stat(mut profile.topic_stats, t, 12, 0)
+                }
+            }
+        },
+        .Save => {
+            if !vec_has_str(profile.saved_items, clean_item) {
+                profile.saved_items.push(clean_item.clone())
+                xp_earned += 5
+                for t in item.topics {
+                    ce_upsert_topic_stat(mut profile.topic_stats, t, 10, 0)
+                }
+            }
+        },
+        .Remix => {
+            if !vec_has_str(profile.saved_items, clean_item) {
+                profile.saved_items.push(clean_item.clone())
+                xp_earned += 25
+            }
+            profile.skipped_items = ce_vec_remove_str(profile.skipped_items, clean_item)
+            for t in item.topics {
+                ce_upsert_topic_stat(mut profile.topic_stats, t, 20, 0)
+            }
+        },
+        .Skip => {
+            if !vec_has_str(profile.skipped_items, clean_item) {
+                profile.skipped_items.push(clean_item.clone())
+            }
+            for t in item.topics {
+                ce_penalize_topic_stat(mut profile.topic_stats, t, 5)
+            }
+        },
+    }
+
+    // Auto-complete matching Builder Quests (each quest completes at most once!)
+    let completed_quest_ids: Vec<str> = []
+    for q in eng.quests {
+        if vec_has_str(profile.completed_quests, q.quest_id) {
+            continue
+        }
+        if q.target_action != action {
+            continue
+        }
+        let item_ok = q.target_item_id.is_empty() || q.target_item_id == item.item_id
+        let topic_ok = q.target_topic.is_empty() || ce_vec_has_str_ci(item.topics, q.target_topic)
+        if item_ok && topic_ok {
+            profile.completed_quests.push(q.quest_id.clone())
+            completed_quest_ids.push(q.quest_id.clone())
+            xp_earned += q.xp_bonus
+        }
+    }
+
+    profile.xp += xp_earned
+    let new_level = level_for_xp(profile.xp)
+    let new_rank = rank_for_xp(profile.xp)
+    let leveled_up = new_level > old_level
+    profile.level = new_level
+    profile.rank_title = new_rank.clone()
+
+    let final_xp = profile.xp
+    let final_likes = item.likes
+    let final_completions = item.completions
+
+    eng.items[i_idx] = move item
+    eng.profiles[p_idx] = move profile
+    eng.total_engagements += 1
+
+    EngagementReceipt {
+        ok: true,
+        account_id: clean_acct.clone(),
+        item_id: clean_item.clone(),
+        action: action,
+        xp_earned: xp_earned,
+        total_xp: final_xp,
+        level: new_level,
+        rank_title: move new_rank,
+        leveled_up: leveled_up,
+        completed_quest_ids: move completed_quest_ids,
+        new_likes: final_likes,
+        new_completions: final_completions,
+    }
+}
+
+// =============================================================================
+// Distributed Tamper-Proof Content Packs (BLAKE3 `cid:pack-<64-hex>`)
+// =============================================================================
+
+priv fn ce_has_item_id(items: Vec<ContentItem>, item_id: str) -> bool {
+    for it in items {
+        if it.item_id == item_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ce_has_item_cid(items: Vec<ContentItem>, cid: str) -> bool {
+    if cid.is_empty() {
+        return false
+    }
+    for it in items {
+        if it.cid == cid {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ce_has_quest_id(quests: Vec<QuestSpec>, quest_id: str) -> bool {
+    for q in quests {
+        if q.quest_id == quest_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ce_has_pack_cid(packs: Vec<ContentPack>, pack_cid: str) -> bool {
+    for p in packs {
+        if p.pack_cid == pack_cid {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ce_has_pack_id(packs: Vec<ContentPack>, pack_id: str) -> bool {
+    for p in packs {
+        if p.pack_id == pack_id {
+            return true
+        }
+    }
+    false
+}
+
+/// Pure Blood domain-separated BLAKE3-256 digest covering every tamperable field
+/// of a distributed ContentPack (`trana.content_pack.v1` -> `cid:pack-<64-hex>`).
+pub fn compute_content_pack_cid(
+    pack_id: str,
+    publisher: str,
+    source_network: str,
+    items: Vec<ContentItem>,
+    quests: Vec<QuestSpec>,
+) -> str {
+    let buf = std.bytes.Bytes.new()
+    ce_buf_push_str_framed(mut buf, pack_id)
+    ce_buf_push_str_framed(mut buf, publisher)
+    ce_buf_push_str_framed(mut buf, source_network)
+
+    ce_buf_push_u64_framed(mut buf, items.len())
+    for it in items {
+        ce_buf_push_str_framed(mut buf, it.item_id)
+        ce_buf_push_str_framed(mut buf, it.cid)
+        ce_buf_push_str_framed(mut buf, content_format_name(it.format))
+        ce_buf_push_str_framed(mut buf, it.title)
+        ce_buf_push_str_framed(mut buf, it.hook_line)
+        ce_buf_push_str_framed(mut buf, it.description)
+        ce_buf_push_str_framed(mut buf, it.creator)
+        ce_buf_push_str_framed(mut buf, it.space)
+        ce_buf_push_str_framed(mut buf, it.network)
+        ce_buf_push_u64_framed(mut buf, it.topics.len())
+        for tp in it.topics {
+            ce_buf_push_str_framed(mut buf, tp)
+        }
+        ce_buf_push_u64_framed(mut buf, it.difficulty_level)
+        ce_buf_push_u64_framed(mut buf, it.duration_s)
+        ce_buf_push_u64_framed(mut buf, it.xp_reward)
+        ce_buf_push_str_framed(mut buf, it.thumbnail_url)
+        ce_buf_push_str_framed(mut buf, it.player_url)
+        ce_buf_push_str_framed(mut buf, it.lab_id)
+        ce_buf_push_u64_framed(mut buf, it.chapters.len())
+        for ch in it.chapters {
+            ce_buf_push_u64_framed(mut buf, ch.start_s)
+            ce_buf_push_str_framed(mut buf, ch.title)
+        }
+        ce_buf_push_u64_framed(mut buf, it.likes)
+        ce_buf_push_u64_framed(mut buf, it.completions)
+        ce_buf_push_u64_framed(mut buf, it.views)
+        ce_buf_push_u64_framed(mut buf, it.craft_score)
+        ce_buf_push_u64_framed(mut buf, it.created_at_s)
+    }
+
+    ce_buf_push_u64_framed(mut buf, quests.len())
+    for q in quests {
+        ce_buf_push_str_framed(mut buf, q.quest_id)
+        ce_buf_push_str_framed(mut buf, q.title)
+        ce_buf_push_str_framed(mut buf, q.hook)
+        ce_buf_push_str_framed(mut buf, engage_action_name(q.target_action))
+        ce_buf_push_str_framed(mut buf, q.target_topic)
+        ce_buf_push_str_framed(mut buf, q.target_item_id)
+        ce_buf_push_u64_framed(mut buf, q.xp_bonus)
+        ce_buf_push_str_framed(mut buf, q.badge_name)
+    }
+
+    let h = std.hash.Blake3.derive_key("trana.content_pack.v1")
+    h.update(buf.view_of())
+    let digest = h.finish()
+    let hex = ce_bytes32_to_hex(digest)
+    "cid:pack-$hex"
+}
+
+/// Fail-closed cryptographic verification of a ContentPack.
+/// Rejects empty metadata, malformed CIDs, invalid items/quests, or any 1-byte tamper.
+pub fn verify_content_pack(pack: ContentPack) -> bool {
+    if pack.pack_id.trim().is_empty()
+        || pack.publisher.trim().is_empty()
+        || pack.source_network.trim().is_empty()
+    {
+        return false
+    }
+    // "cid:pack-" (9 bytes) + 64 hex chars = 73 bytes
+    if !pack.pack_cid.starts_with("cid:pack-") || pack.pack_cid.len() != 73 {
+        return false
+    }
+    if pack.items.is_empty() && pack.quests.is_empty() {
+        return false
+    }
+    for it in pack.items {
+        if it.item_id.trim().is_empty() || it.title.trim().is_empty() || it.cid.trim().is_empty() {
+            return false
+        }
+    }
+    for q in pack.quests {
+        if q.quest_id.trim().is_empty() || q.title.trim().is_empty() {
+            return false
+        }
+    }
+    let expected = compute_content_pack_cid(
+        pack.pack_id,
+        pack.publisher,
+        pack.source_network,
+        pack.items,
+        pack.quests,
+    )
+    expected == pack.pack_cid
+}
+
+/// Publish a new BLAKE3-signed ContentPack from this node (fail-closed gated by `Right.MediaPublish`).
+/// Also indexes any new items and quests locally so they immediately appear in recommendations.
+pub fn publish_content_pack(
+    st: TranaState,
+    mut eng: ContentEngineState,
+    grant_opt: Option<CapGrant>,
+    pack_id: str,
+    title: str,
+    description: str,
+    move items: Vec<ContentItem>,
+    move quests: Vec<QuestSpec>,
+    now_s: u64,
+) -> ContentPack fails { TranaError } {
+    authorize(st, grant_opt, Right.MediaPublish, "", st.network_id, now_s)?
+    let .Some(g) = grant_opt else {
+        fail .MissingGrant
+    }
+    let clean_pack_id = pack_id.trim()
+    let clean_title = title.trim()
+    if clean_pack_id.is_empty() || clean_title.is_empty() {
+        fail .InvalidInput
+    }
+    if items.is_empty() && quests.is_empty() {
+        fail .InvalidInput
+    }
+    if ce_has_pack_id(eng.packs, clean_pack_id) {
+        fail .AlreadyExists
+    }
+
+    // Enforce space scope on every item (or default "global" if quest-only pack)
+    if items.is_empty() {
+        authorize(st, grant_opt, Right.MediaPublish, "global", st.network_id, now_s)?
+    }
+
+    let normalized_items: Vec<ContentItem> = []
+    for it in items {
+        if it.item_id.trim().is_empty() || it.title.trim().is_empty() {
+            fail .InvalidInput
+        }
+        let sp = if it.space.trim().is_empty() { "global" } else { it.space.trim() }
+        authorize(st, grant_opt, Right.MediaPublish, sp, st.network_id, now_s)?
+        let resolved_creator = if it.creator.trim().is_empty() { g.subject.clone() } else { it.creator.trim() }
+        let resolved_net = if it.network.trim().is_empty() { st.network_id.clone() } else { it.network.trim() }
+        let resolved_cid = if it.cid.trim().is_empty() {
+            compute_content_item_cid(it.item_id.trim(), it.format, it.title.trim(), it.player_url.trim(), it.lab_id.trim())
+        } else {
+            it.cid.trim()
+        }
+        let resolved_created = if it.created_at_s == 0 { now_s } else { it.created_at_s }
+        let norm = ContentItem {
+            item_id: it.item_id.trim(),
+            cid: move resolved_cid,
+            format: it.format,
+            title: it.title.trim(),
+            hook_line: it.hook_line.trim(),
+            description: it.description.trim(),
+            creator: move resolved_creator,
+            space: move sp,
+            network: move resolved_net,
+            topics: it.topics.clone(),
+            difficulty_level: if it.difficulty_level == 0 { 1 } else { it.difficulty_level },
+            duration_s: it.duration_s,
+            xp_reward: it.xp_reward,
+            thumbnail_url: it.thumbnail_url.trim(),
+            player_url: it.player_url.trim(),
+            lab_id: it.lab_id.trim(),
+            chapters: it.chapters.clone(),
+            likes: it.likes,
+            completions: it.completions,
+            views: it.views,
+            craft_score: if it.craft_score > 100 { 100 } else { it.craft_score },
+            created_at_s: resolved_created,
+        }
+        normalized_items.push(move norm)
+    }
+
+    let normalized_quests: Vec<QuestSpec> = []
+    for q in quests {
+        if q.quest_id.trim().is_empty() || q.title.trim().is_empty() {
+            fail .InvalidInput
+        }
+        normalized_quests.push(QuestSpec {
+            quest_id: q.quest_id.trim(),
+            title: q.title.trim(),
+            hook: q.hook.trim(),
+            target_action: q.target_action,
+            target_topic: q.target_topic.trim(),
+            target_item_id: q.target_item_id.trim(),
+            xp_bonus: q.xp_bonus,
+            badge_name: q.badge_name.trim(),
+        })
+    }
+
+    let pack_cid = compute_content_pack_cid(
+        clean_pack_id,
+        g.subject,
+        st.network_id,
+        normalized_items,
+        normalized_quests,
+    )
+
+    // Index newly published items & quests into local engine state (deduplicated)
+    for it in normalized_items {
+        if !ce_has_item_id(eng.items, it.item_id) && !ce_has_item_cid(eng.items, it.cid) {
+            eng.items.push(it.clone())
+        }
+    }
+    for q in normalized_quests {
+        if !ce_has_quest_id(eng.quests, q.quest_id) {
+            eng.quests.push(q.clone())
+        }
+    }
+
+    let pack = ContentPack {
+        pack_id: move clean_pack_id,
+        title: move clean_title,
+        description: description.trim(),
+        publisher: g.subject.clone(),
+        source_network: st.network_id.clone(),
+        items: move normalized_items,
+        quests: move normalized_quests,
+        pack_cid: move pack_cid,
+        published_at_s: now_s,
+    }
+    eng.packs.push(pack.clone())
+    pack
+}
+
+/// Verify and ingest a remote peer ContentPack (fail-closed gated by `Right.FederateSync`).
+/// Rejects any tampered `pack_cid` fail-closed before mutating state, and deduplicates
+/// items, quests, and pack records idempotently on repeated ingest.
+pub fn ingest_content_pack(
+    st: TranaState,
+    mut eng: ContentEngineState,
+    grant_opt: Option<CapGrant>,
+    pack: ContentPack,
+    now_s: u64,
+) -> ContentPackIngestResp fails { TranaError } {
+    authorize(st, grant_opt, Right.FederateSync, "", pack.source_network, now_s)?
+    if !verify_content_pack(pack) {
+        fail .InvalidInput
+    }
+
+    let added_items: u64 = 0
+    let skipped_duplicates: u64 = 0
+    for it in pack.items {
+        if ce_has_item_id(eng.items, it.item_id) || ce_has_item_cid(eng.items, it.cid) {
+            skipped_duplicates += 1
+        } else {
+            eng.items.push(it.clone())
+            added_items += 1
+        }
+    }
+
+    let added_quests: u64 = 0
+    for q in pack.quests {
+        if !ce_has_quest_id(eng.quests, q.quest_id) {
+            eng.quests.push(q.clone())
+            added_quests += 1
+        }
+    }
+
+    if !ce_has_pack_cid(eng.packs, pack.pack_cid) && !ce_has_pack_id(eng.packs, pack.pack_id) {
+        eng.packs.push(pack.clone())
+    }
+
+    ContentPackIngestResp {
+        ok: true,
+        pack_id: pack.pack_id.clone(),
+        pack_cid: pack.pack_cid.clone(),
+        added_items: added_items,
+        skipped_duplicates: skipped_duplicates,
+        added_quests: added_quests,
+    }
+}

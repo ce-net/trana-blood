@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>trana · ce://trana · blood-powered open network</title>
+<title>trana · ce://trana · play, watch, learn &amp; build</title>
 <link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./assets/feed_labs.css">
 </head>
 <body>
 <header class="topbar">
@@ -12,13 +13,14 @@
     <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.23 · v2.2</span>
+    <span class="pill pill-amber mono">blood 0.0.23 · v2.3</span>
     <span class="pill pill-green mono">100% open source</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
-    <button class="nav-btn active" data-tab="learn">Learn</button>
-    <button class="nav-btn" data-tab="shorts">Shorts</button>
-    <button class="nav-btn" data-tab="watch">Watch &amp; Live</button>
+    <button class="nav-btn active" data-tab="discover">For You</button>
+    <button class="nav-btn" data-tab="shorts">Shorts &amp; Labs</button>
+    <button class="nav-btn" data-tab="watch">3D Cinema &amp; Live</button>
+    <button class="nav-btn" data-tab="learn">Learn &amp; Kindly</button>
     <button class="nav-btn" data-tab="chat">Chat &amp; Gov</button>
     <button class="nav-btn" data-tab="networks">Networks</button>
   </nav>
@@ -40,8 +42,72 @@
 </div>
 
 <main class="shell">
+  <!-- TAB 0 (DEFAULT): FOR YOU — PLAYABLE LABS, ALL 6 3D CINEMA FILMS, QUESTS & CURIOSITY FEED -->
+  <section id="tab-discover" class="tab-panel active">
+    <div id="builder-xp-hud" class="builder-xp-bar">
+      <div class="tlab-xp-main">
+        <span class="pill pill-amber mono" id="hud-rank">Curious Explorer · Lv 1</span>
+        <strong class="mono" id="hud-xp">0 XP</strong>
+        <div class="tlab-xp-track" aria-label="XP progress"><div id="hud-xp-fill" class="tlab-xp-fill" style="width:12%"></div></div>
+        <span class="pill pill-green mono" id="hud-streak">🔥 1d streak</span>
+      </div>
+      <div class="btn-row">
+        <button id="btn-sfx-toggle" class="btn btn-ghost btn-sm mono" type="button">🔊 SFX On</button>
+        <button class="btn btn-amber btn-sm" type="button" data-jump-tab="learn">🤖 Ask Kindly</button>
+      </div>
+    </div>
+
+    <div id="quest-strip" class="chip-row mt-sm"></div>
+
+    <!-- INSTANT 60 FPS PLAYABLE SANDBOX STAGE (ZERO LOGIN FRICTION) -->
+    <div class="panel mt-sm" id="featured-lab-panel">
+      <div class="section-head" style="margin-bottom:10px">
+        <div>
+          <div class="eyebrow mono">PLAY RIGHT NOW · 60 FPS INTERACTIVE MINI-LABS (BETTER THAN PASSIVE VIDEOS)</div>
+          <h2 id="featured-lab-heading">Smash a 3D Voxel Tower &amp; Master Real Physics, Rockets, Robots, AI &amp; Business</h2>
+        </div>
+        <div class="chip-row" id="lab-switcher">
+          <button class="chip active" type="button" data-lab-pick="voxel-physics">🧱 Voxel Physics</button>
+          <button class="chip" type="button" data-lab-pick="rocket-orbit">🚀 Rocket Orbit</button>
+          <button class="chip" type="button" data-lab-pick="robot-pwm">🤖 Robot PWM</button>
+          <button class="chip" type="button" data-lab-pick="weekend-biz">💰 $500 Business</button>
+          <button class="chip" type="button" data-lab-pick="ai-gradient">🧠 AI Brain</button>
+          <button class="chip" type="button" data-lab-pick="planet-gravity">🪐 8 Planets</button>
+        </div>
+      </div>
+      <div id="featured-lab-stage"></div>
+    </div>
+
+    <!-- ALL 6 INTERACTIVE 3D CINEMA EPISODES (07–12) -->
+    <div class="section-head mt">
+      <div>
+        <div class="eyebrow mono">ORIGINAL INTERACTIVE 3D CINEMA · SELF-HOSTED ON CE://TRANA</div>
+        <h2>6 Thought-Experiment 3D Films (Tap Any Poster to Launch Theater)</h2>
+      </div>
+      <button class="btn btn-ghost btn-sm" type="button" data-jump-tab="watch">All Videos &amp; Live →</button>
+    </div>
+    <div id="cinema-poster-shelf" class="cinema-poster-grid"></div>
+
+    <!-- TRANSPARENT OPEN-SOURCE CURIOSITY FEED -->
+    <div class="section-head mt">
+      <div>
+        <div class="eyebrow mono">DISTRIBUTED CURIOSITY ENGINE · 100% OPEN-SOURCE RANKING (NEVER BLACK-BOX)</div>
+        <h2>Your For You Feed</h2>
+        <p class="muted sm">Every card explains why it was picked. Like, play, watch, or skip to teach the open-source recommender.</p>
+      </div>
+      <div class="chip-row" id="discover-filters">
+        <button class="chip active" type="button" data-dfmt="">🔥 All</button>
+        <button class="chip" type="button" data-dfmt="PlayableLab">🎮 Playable Labs</button>
+        <button class="chip" type="button" data-dfmt="Cinema3D">🎬 3D Cinema</button>
+        <button class="chip" type="button" data-dfmt="VisualShort">⚡ 60s Shorts</button>
+        <button class="chip" type="button" data-dfmt="PlayableGame">🕹️ ce-net Games</button>
+      </div>
+    </div>
+    <div id="discover-feed-grid" class="card-grid"></div>
+  </section>
+
   <!-- TAB 1: LEARN + KINDLY AI + FOREMAN DREAM BUILDER -->
-  <section id="tab-learn" class="tab-panel active">
+  <section id="tab-learn" class="tab-panel">
     <div class="hero">
       <div class="hero-copy">
         <div class="eyebrow mono">TRANA LEARN · FOR LITTLE BROTHER &amp; EVERYONE</div>
@@ -420,9 +486,10 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
 
 <!-- MOBILE BOTTOM NAV (Twinton Observatory pattern) -->
 <nav class="bottom-nav" aria-label="Mobile navigation">
-  <button class="bnav-btn active" data-tab="learn"><span>Learn</span></button>
+  <button class="bnav-btn active" data-tab="discover"><span>For You</span></button>
   <button class="bnav-btn" data-tab="shorts"><span>Shorts</span></button>
-  <button class="bnav-btn" data-tab="watch"><span>Watch</span></button>
+  <button class="bnav-btn" data-tab="watch"><span>Cinema</span></button>
+  <button class="bnav-btn" data-tab="learn"><span>Kindly</span></button>
   <button class="bnav-btn" data-tab="chat"><span>Chat</span></button>
   <button class="bnav-btn" data-tab="networks"><span>Mesh</span></button>
 </nav>
@@ -529,6 +596,7 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<script src="./assets/feed_labs.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
