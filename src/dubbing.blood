@@ -1,0 +1,559 @@
+namespace trana
+
+// =============================================================================
+// Pure Blood 0.0.23 Multi-Language Dubbing & Subtitle Engine for Trana
+// - Content-addressed DubTrack & MediaDubManifest types with deterministic
+//   domain-separated BLAKE3-256 CIDs (`cid:dub-...` and `cid:dubm-...`).
+// - Seeded EN + SV dub catalog for all 10 3D Cinema films (`cinema-07`..`cinema-16`).
+// - Fail-closed `Right.MediaPublish` registration with EBU R128 / -14 LUFS +/- 2
+//   loudness guard (`lufs_tenths` in `[-160, -120]`), path-traversal rejection,
+//   and idempotent `(media_id, lang_code)` upsert.
+// - Clean BCP-47 / fallback track resolution (`preferred -> sv/en -> default_lang -> first`).
+// =============================================================================
+
+/// Single synthesized or recorded language dub track + synchronized subtitle assets.
+@derive(std.Json)
+pub struct DubTrack {
+    pub lang_code: str,
+    pub lang_label: str,
+    pub voice_model: str,
+    pub audio_url: str,
+    pub vtt_url: str,
+    pub subs_json_url: str,
+    pub duration_s: u64,
+    pub lufs_tenths: i64,
+    pub audio_cid: str,
+    pub vtt_cid: str,
+    pub verified: bool,
+    pub created_at_s: u64,
+}
+
+/// Complete multi-language dub manifest for one media item (`media_id`).
+@derive(std.Json)
+pub struct MediaDubManifest {
+    pub media_id: str,
+    pub default_lang: str,
+    pub tracks: Vec<DubTrack>,
+    pub manifest_cid: str,
+    pub updated_at_s: u64,
+}
+
+/// Node-wide catalog of dub manifests and supported language codes.
+@derive(std.Json)
+pub struct DubCatalogState {
+    pub manifests: Vec<MediaDubManifest>,
+    pub supported_langs: Vec<str>,
+}
+
+// =============================================================================
+// Internal Helpers (prefixed `dub_` to avoid collisions inside `namespace trana`)
+// =============================================================================
+
+priv fn dub_hex_nibble(n: u8) -> str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+priv fn dub_bytes32_to_hex(digest: [u8; 32]) -> str {
+    let out = ""
+    for i in 0..32 {
+        let b: u8 = digest[i]
+        let hi: u8 = b / 16
+        let lo: u8 = b % 16
+        out.push(dub_hex_nibble(hi))
+        out.push(dub_hex_nibble(lo))
+    }
+    out
+}
+
+priv fn dub_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn dub_str_lt(a: str, b: str) -> bool {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba != bb {
+            return ba < bb
+        }
+    }
+    a.len() < b.len()
+}
+
+priv fn dub_buf_push_str(mut buf: std.bytes.Bytes, s: str) {
+    buf.push_u64(s.len())
+    buf.push_byte(58)
+    buf.push_str(s)
+    buf.push_byte(10)
+}
+
+priv fn dub_buf_push_u64(mut buf: std.bytes.Bytes, v: u64) {
+    buf.push_byte(35)
+    buf.push_u64(v)
+    buf.push_byte(10)
+}
+
+priv fn dub_buf_push_i64(mut buf: std.bytes.Bytes, v: i64) {
+    buf.push_byte(105)
+    buf.push_i64(v)
+    buf.push_byte(10)
+}
+
+priv fn dub_buf_push_bool(mut buf: std.bytes.Bytes, v: bool) {
+    buf.push_byte(if v { 49 } else { 48 })
+    buf.push_byte(10)
+}
+
+priv fn dub_is_safe_rel_url(url: str) -> bool {
+    let trimmed = url.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    if trimmed.contains("..") || trimmed.contains("\\") {
+        return false
+    }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < 32 || b == 127 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn dub_base_lang(lang: str) -> str {
+    let low = dub_lower(lang.trim())
+    if low.is_empty() {
+        return ""
+    }
+    let parts = low.split("-")
+    if parts.len() > 0 {
+        let head = parts[0].trim()
+        let under = head.split("_")
+        if under.len() > 0 {
+            return under[0].trim()
+        }
+        return head
+    }
+    low
+}
+
+priv fn dub_vec_has_lang(langs: Vec<str>, target: str) -> bool {
+    let norm = dub_lower(target.trim())
+    for l in langs {
+        if dub_lower(l.trim()) == norm {
+            return true
+        }
+    }
+    false
+}
+
+priv fn dub_seed_asset_cid(media_id: str, lang_code: str, asset_kind: str, url: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    dub_buf_push_str(mut buf, media_id)
+    dub_buf_push_str(mut buf, dub_lower(lang_code))
+    dub_buf_push_str(mut buf, asset_kind)
+    dub_buf_push_str(mut buf, url)
+    let h = std.hash.Blake3.derive_key("trana.dub_asset.v1")
+    h.update(buf.view_of())
+    let digest = h.finish()
+    let hex = dub_bytes32_to_hex(digest)
+    "cid:duba-$hex"
+}
+
+// =============================================================================
+// Deterministic BLAKE3 Content-Addressing for Dub Tracks & Manifests
+// =============================================================================
+
+/// Compute deterministic domain-separated BLAKE3-256 CID (`cid:dub-<64-hex>`)
+/// over all canonical content fields of a `DubTrack`.
+pub fn compute_dub_track_cid(track: DubTrack) -> str {
+    let buf = std.bytes.Bytes.new()
+    dub_buf_push_str(mut buf, dub_lower(track.lang_code.trim()))
+    dub_buf_push_str(mut buf, track.lang_label.trim())
+    dub_buf_push_str(mut buf, track.voice_model.trim())
+    dub_buf_push_str(mut buf, track.audio_url.trim())
+    dub_buf_push_str(mut buf, track.vtt_url.trim())
+    dub_buf_push_str(mut buf, track.subs_json_url.trim())
+    dub_buf_push_u64(mut buf, track.duration_s)
+    dub_buf_push_i64(mut buf, track.lufs_tenths)
+    dub_buf_push_str(mut buf, track.audio_cid.trim())
+    dub_buf_push_str(mut buf, track.vtt_cid.trim())
+    dub_buf_push_bool(mut buf, track.verified)
+    let h = std.hash.Blake3.derive_key("trana.dub_track.v1")
+    h.update(buf.view_of())
+    let digest = h.finish()
+    let hex = dub_bytes32_to_hex(digest)
+    "cid:dub-$hex"
+}
+
+/// Compute deterministic, track-order-independent BLAKE3-256 CID (`cid:dubm-<64-hex>`)
+/// for a `MediaDubManifest`. Tracks are canonically sorted by `(lang_code, track_cid)`
+/// before hashing so equivalent manifests always converge to the exact same CID.
+pub fn compute_manifest_cid(
+    media_id: str,
+    default_lang: str,
+    tracks: Vec<DubTrack>,
+) -> str {
+    let keys: Vec<str> = []
+    for t in tracks {
+        let lang = dub_lower(t.lang_code.trim())
+        let tcid = compute_dub_track_cid(t)
+        keys.push("$lang|$tcid")
+    }
+    // Canonical insertion sort so manifest CID is independent of track insertion order.
+    let n = keys.len()
+    for i in 1..n {
+        let cur = keys[i].clone()
+        let j = i
+        while j > 0 && dub_str_lt(cur, keys[j - 1]) {
+            let prev = keys[j - 1].clone()
+            keys[j] = move prev
+            j -= 1
+        }
+        keys[j] = move cur
+    }
+
+    let buf = std.bytes.Bytes.new()
+    dub_buf_push_str(mut buf, media_id.trim())
+    dub_buf_push_str(mut buf, dub_lower(default_lang.trim()))
+    dub_buf_push_u64(mut buf, keys.len())
+    for k in keys {
+        dub_buf_push_str(mut buf, k)
+    }
+    let h = std.hash.Blake3.derive_key("trana.dub_manifest.v1")
+    h.update(buf.view_of())
+    let digest = h.finish()
+    let hex = dub_bytes32_to_hex(digest)
+    "cid:dubm-$hex"
+}
+
+/// Fail-closed integrity verification for a `MediaDubManifest`.
+pub fn verify_manifest_cid(manifest: MediaDubManifest) -> bool {
+    if manifest.media_id.trim().is_empty() || manifest.default_lang.trim().is_empty() {
+        return false
+    }
+    if !manifest.manifest_cid.starts_with("cid:dubm-") || manifest.manifest_cid.len() != 73 {
+        return false
+    }
+    compute_manifest_cid(manifest.media_id, manifest.default_lang, manifest.tracks) == manifest.manifest_cid
+}
+
+// =============================================================================
+// Seeded Dub Catalog (`cinema-07` through `cinema-16`: EN + SV)
+// =============================================================================
+
+priv fn dub_build_seeded_cinema_manifest(
+    ep_num: str,
+    duration_s: u64,
+    verified_sv: bool,
+    now_s: u64,
+) -> MediaDubManifest {
+    let media_id = "cinema-$ep_num"
+    let en_audio = "/cinema/$ep_num/mix.m4a"
+    let en_vtt = "/cinema/$ep_num/dubs/en.vtt"
+    let en_subs = "/cinema/$ep_num/dubs/en.json"
+    let sv_audio = "/cinema/$ep_num/dubs/sv.m4a"
+    let sv_vtt = "/cinema/$ep_num/dubs/sv.vtt"
+    let sv_subs = "/cinema/$ep_num/dubs/sv.json"
+
+    let en_track = DubTrack {
+        lang_code: "en",
+        lang_label: "English",
+        voice_model: "piper:en_US-lessac-medium",
+        audio_url: en_audio.clone(),
+        vtt_url: en_vtt.clone(),
+        subs_json_url: en_subs.clone(),
+        duration_s: duration_s,
+        lufs_tenths: -140,
+        audio_cid: dub_seed_asset_cid(media_id, "en", "audio", en_audio),
+        vtt_cid: dub_seed_asset_cid(media_id, "en", "vtt", en_vtt),
+        verified: true,
+        created_at_s: now_s,
+    }
+
+    let sv_track = DubTrack {
+        lang_code: "sv",
+        lang_label: "Svenska",
+        voice_model: "piper:sv_SE-nst-medium",
+        audio_url: sv_audio.clone(),
+        vtt_url: sv_vtt.clone(),
+        subs_json_url: sv_subs.clone(),
+        duration_s: duration_s,
+        lufs_tenths: -140,
+        audio_cid: dub_seed_asset_cid(media_id, "sv", "audio", sv_audio),
+        vtt_cid: dub_seed_asset_cid(media_id, "sv", "vtt", sv_vtt),
+        verified: verified_sv,
+        created_at_s: now_s,
+    }
+
+    let tracks: Vec<DubTrack> = [move en_track, move sv_track]
+    let mcid = compute_manifest_cid(media_id, "en", tracks)
+    MediaDubManifest {
+        media_id: move media_id,
+        default_lang: "en",
+        tracks: move tracks,
+        manifest_cid: move mcid,
+        updated_at_s: now_s,
+    }
+}
+
+/// Seed the complete Trana multi-language dubbing catalog with `en` + `sv` tracks
+/// for all 10 3D Cinema films (`cinema-07` through `cinema-16`).
+pub fn seed_dub_catalog(now_s: u64) -> DubCatalogState {
+    let manifests: Vec<MediaDubManifest> = [
+        dub_build_seeded_cinema_manifest("07", 969, true, now_s),
+        dub_build_seeded_cinema_manifest("08", 1090, true, now_s),
+        dub_build_seeded_cinema_manifest("09", 850, true, now_s),
+        dub_build_seeded_cinema_manifest("10", 1088, true, now_s),
+        dub_build_seeded_cinema_manifest("11", 910, true, now_s),
+        dub_build_seeded_cinema_manifest("12", 1151, true, now_s),
+        dub_build_seeded_cinema_manifest("13", 480, false, now_s),
+        dub_build_seeded_cinema_manifest("14", 480, false, now_s),
+        dub_build_seeded_cinema_manifest("15", 480, false, now_s),
+        dub_build_seeded_cinema_manifest("16", 480, false, now_s),
+    ]
+    DubCatalogState {
+        manifests: move manifests,
+        supported_langs: ["en", "sv"],
+    }
+}
+
+// =============================================================================
+// Queries, Capability-Gated Registration, and Language Fallback Resolution
+// =============================================================================
+
+priv fn dub_find_manifest_idx(cat: DubCatalogState, media_id: str) -> Option<u64> {
+    let clean = media_id.trim()
+    let n = cat.manifests.len()
+    for i in 0..n {
+        if cat.manifests[i].media_id == clean {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Look up a `MediaDubManifest` by `media_id`.
+pub fn find_dub_manifest(cat: DubCatalogState, media_id: str) -> Option<MediaDubManifest> {
+    let .Some(idx) = dub_find_manifest_idx(cat, media_id) else {
+        return .None
+    }
+    .Some(cat.manifests[idx].clone())
+}
+
+/// Fail-closed capability-gated registration of a dub track.
+/// - Requires `Right.MediaPublish` (or `Right.Admin`) on `st.network_id`.
+/// - Enforces loudness within EBU R128 / -14 LUFS +/- 2 (`lufs_tenths` in `[-160, -120]`).
+/// - Rejects empty identifiers, zero duration, or unsafe `..` URL paths.
+/// - Idempotently upserts by `(media_id, lang_code)` and recomputes `manifest_cid`.
+pub fn register_dub_track(
+    st: TranaState,
+    mut cat: DubCatalogState,
+    grant: Option<CapGrant>,
+    media_id: str,
+    track: DubTrack,
+    now_s: u64,
+) -> MediaDubManifest fails { TranaError } {
+    authorize(st, grant, Right.MediaPublish, "", st.network_id, now_s)?
+
+    let clean_media = media_id.trim()
+    let norm_lang = dub_lower(track.lang_code.trim())
+    let clean_label = track.lang_label.trim()
+    let clean_voice = track.voice_model.trim()
+    let clean_audio = track.audio_url.trim()
+    let clean_vtt = track.vtt_url.trim()
+    let clean_subs = track.subs_json_url.trim()
+
+    if clean_media.is_empty() || norm_lang.is_empty() || clean_label.is_empty() {
+        fail .InvalidInput
+    }
+    if track.duration_s == 0 {
+        fail .InvalidInput
+    }
+    // Fail-closed loudness guard: -14.0 LUFS +/- 2.0 LUFS => [-160, -120] tenths
+    if track.lufs_tenths < -160 || track.lufs_tenths > -120 {
+        fail .InvalidInput
+    }
+    if !dub_is_safe_rel_url(clean_audio) || !dub_is_safe_rel_url(clean_vtt) {
+        fail .InvalidInput
+    }
+    if !clean_subs.is_empty() && !dub_is_safe_rel_url(clean_subs) {
+        fail .InvalidInput
+    }
+
+    let resolved_audio_cid = if track.audio_cid.trim().is_empty() {
+        dub_seed_asset_cid(clean_media, norm_lang, "audio", clean_audio)
+    } else {
+        track.audio_cid.trim()
+    }
+    let resolved_vtt_cid = if track.vtt_cid.trim().is_empty() {
+        dub_seed_asset_cid(clean_media, norm_lang, "vtt", clean_vtt)
+    } else {
+        track.vtt_cid.trim()
+    }
+    let resolved_created = if track.created_at_s == 0 { now_s } else { track.created_at_s }
+
+    let norm_track = DubTrack {
+        lang_code: norm_lang.clone(),
+        lang_label: move clean_label,
+        voice_model: move clean_voice,
+        audio_url: move clean_audio,
+        vtt_url: move clean_vtt,
+        subs_json_url: move clean_subs,
+        duration_s: track.duration_s,
+        lufs_tenths: track.lufs_tenths,
+        audio_cid: move resolved_audio_cid,
+        vtt_cid: move resolved_vtt_cid,
+        verified: track.verified,
+        created_at_s: resolved_created,
+    }
+
+    if !dub_vec_has_lang(cat.supported_langs, norm_lang) {
+        cat.supported_langs.push(norm_lang.clone())
+    }
+
+    let existing_idx = dub_find_manifest_idx(cat, clean_media)
+    if existing_idx is .Some(m_idx) {
+        let manifest = cat.manifests[m_idx].clone()
+        let replaced = false
+        let tn = manifest.tracks.len()
+        for i in 0..tn {
+            if dub_lower(manifest.tracks[i].lang_code.trim()) == norm_lang {
+                manifest.tracks[i] = norm_track.clone()
+                replaced = true
+            }
+        }
+        if !replaced {
+            manifest.tracks.push(move norm_track)
+        }
+        manifest.manifest_cid = compute_manifest_cid(manifest.media_id, manifest.default_lang, manifest.tracks)
+        manifest.updated_at_s = now_s
+        let out = manifest.clone()
+        cat.manifests[m_idx] = move manifest
+        return out
+    }
+
+    let default_lang = norm_lang.clone()
+    let tracks: Vec<DubTrack> = [move norm_track]
+    let mcid = compute_manifest_cid(clean_media, default_lang, tracks)
+    let created = MediaDubManifest {
+        media_id: move clean_media,
+        default_lang: move default_lang,
+        tracks: move tracks,
+        manifest_cid: move mcid,
+        updated_at_s: now_s,
+    }
+    cat.manifests.push(created.clone())
+    created
+}
+
+priv fn dub_find_track_exact(tracks: Vec<DubTrack>, lang_norm: str) -> Option<DubTrack> {
+    if lang_norm.is_empty() {
+        return .None
+    }
+    for t in tracks {
+        if dub_lower(t.lang_code.trim()) == lang_norm {
+            return .Some(t.clone())
+        }
+    }
+    .None
+}
+
+/// Resolve the best available `DubTrack` for `(media_id, preferred_lang)`.
+/// Fallback order:
+///   1. Exact normalized `preferred_lang` (e.g. `"sv"`, `"en"`, `"es"`)
+///   2. Base BCP-47 language subtag of `preferred_lang` (e.g. `"sv-SE"` -> `"sv"`)
+///   3. `sv` / `en` preference (respecting `default_lang` if it is `"sv"` or `"en"`,
+///      then the other of `"sv"` / `"en"`)
+///   4. `manifest.default_lang`
+///   5. First available track (`manifest.tracks[0]`)
+pub fn resolve_dub_track(
+    cat: DubCatalogState,
+    media_id: str,
+    preferred_lang: str,
+) -> Option<DubTrack> {
+    let .Some(manifest) = find_dub_manifest(cat, media_id) else {
+        return .None
+    }
+    if manifest.tracks.is_empty() {
+        return .None
+    }
+
+    let pref = dub_lower(preferred_lang.trim())
+    let exact = dub_find_track_exact(manifest.tracks, pref)
+    if exact is .Some(t) {
+        return .Some(move t)
+    }
+
+    let base = dub_base_lang(pref)
+    if base != pref {
+        let base_hit = dub_find_track_exact(manifest.tracks, base)
+        if base_hit is .Some(t) {
+            return .Some(move t)
+        }
+    }
+
+    let def_lang = dub_lower(manifest.default_lang.trim())
+    if def_lang == "sv" {
+        let sv_hit = dub_find_track_exact(manifest.tracks, "sv")
+        if sv_hit is .Some(t) {
+            return .Some(move t)
+        }
+        let en_hit = dub_find_track_exact(manifest.tracks, "en")
+        if en_hit is .Some(t) {
+            return .Some(move t)
+        }
+    } else if def_lang == "en" {
+        let en_hit = dub_find_track_exact(manifest.tracks, "en")
+        if en_hit is .Some(t) {
+            return .Some(move t)
+        }
+        let sv_hit = dub_find_track_exact(manifest.tracks, "sv")
+        if sv_hit is .Some(t) {
+            return .Some(move t)
+        }
+    } else {
+        let sv_hit = dub_find_track_exact(manifest.tracks, "sv")
+        if sv_hit is .Some(t) {
+            return .Some(move t)
+        }
+        let en_hit = dub_find_track_exact(manifest.tracks, "en")
+        if en_hit is .Some(t) {
+            return .Some(move t)
+        }
+        let def_hit = dub_find_track_exact(manifest.tracks, def_lang)
+        if def_hit is .Some(t) {
+            return .Some(move t)
+        }
+    }
+
+    .Some(manifest.tracks[0].clone())
+}

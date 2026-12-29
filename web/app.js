@@ -1467,14 +1467,18 @@
   }
 
   // =========================================================================
-  // v2.3.0 Distributed Curiosity Feed, Builder XP/Quests, 6 3D Cinema & Labs
+  // v2.4.0 Real Science + Curiosity Feed, 14 Labs, 12 SV/EN 3D Cinema & Qwen4-35B Tutor
   // =========================================================================
   let discoverData = null;
   let discoverFormatFilter = '';
-  let activeFeaturedLab = 'voxel-physics';
+  let activeFeaturedLab = 'atom-chemistry-lab';
   let localProfile = JSON.parse(localStorage.getItem('trana.builder.profile') || 'null') || {
     xp: 0, level: 1, rank_title: 'Curious Explorer', streak_days: 1, completed_quests: [], solved_labs: [], liked_items: [],
   };
+
+  function currentUiLang() {
+    return (window.TranaI18n && window.TranaI18n.getLang) ? window.TranaI18n.getLang() : 'sv';
+  }
 
   function rankForXpClient(xp) {
     if (xp >= 1500) return ['Mesh Architect', 6];
@@ -1546,10 +1550,14 @@
   }
 
   function jumpToKindlyWithPrompt(topic, promptText) {
+    if (window.TranaTutor && typeof window.TranaTutor.open === 'function') {
+      window.TranaTutor.open({ topic, prompt: promptText });
+      return;
+    }
     setTab('learn');
-    if ($('kindly-topic')) $('kindly-topic').value = topic || 'Build Games';
+    if ($('kindly-topic')) $('kindly-topic').value = topic || 'Physics';
     if ($('kindly-q')) {
-      $('kindly-q').value = promptText || 'Help me turn this into a real game or business!';
+      $('kindly-q').value = promptText || 'Förklara hur det här fungerar på ett tydligt sätt!';
       $('kindly-q').focus();
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1565,7 +1573,7 @@
   }
 
   function mountFeaturedLab(labId) {
-    activeFeaturedLab = labId || 'voxel-physics';
+    activeFeaturedLab = labId || 'atom-chemistry-lab';
     const stage = $('featured-lab-stage');
     if (!stage || !window.TranaLabs) return;
     document.querySelectorAll('#lab-switcher .chip').forEach((c) => {
@@ -1576,7 +1584,12 @@
     window.TranaLabs.mount(stage, activeFeaturedLab, {
       onSolve: (xp, summary) => {
         toast(`🏆 ${summary} (+${xp} XP)`);
-        recordFeedEngagement(`lab-${activeFeaturedLab}`, 'SolveLab', xp);
+        const cid = activeFeaturedLab.startsWith('lab-') ? activeFeaturedLab : `lab-${activeFeaturedLab.replace(/-lab$/, '')}`;
+        recordFeedEngagement(cid, 'SolveLab', xp);
+      },
+      onRemix: (seed, summary) => {
+        toast(`🔗 ${summary || 'Remix seed copied!'} (${String(seed || '').slice(0, 22)}...)`);
+        recordFeedEngagement(`lab-${activeFeaturedLab}`, 'Remix', 25);
       },
       onAskKindly: (topic, prompt) => jumpToKindlyWithPrompt(topic, prompt),
       onBuildForeman: (title, kind, vision) => jumpToForemanDream(title, kind, vision),
@@ -1586,7 +1599,14 @@
   function renderCinemaPosterShelf(items) {
     const shelf = $('cinema-poster-shelf');
     if (!shelf) return;
+    const lang = currentUiLang();
     const films = (items || []).filter((it) => it.format === 'Cinema3D');
+    const order = ['cinema-17', 'cinema-18', 'cinema-13', 'cinema-14', 'cinema-15', 'cinema-16', 'cinema-07', 'cinema-08', 'cinema-09', 'cinema-10', 'cinema-11', 'cinema-12'];
+    films.sort((a, b) => {
+      const ia = order.indexOf(a.item_id);
+      const ib = order.indexOf(b.item_id);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
     const list = films.length ? films : (window.TranaLabs ? window.TranaLabs.cinemaCatalog().map((c) => ({
       item_id: 'cinema-' + c.code,
       title: c.title,
@@ -1594,24 +1614,29 @@
       thumbnail_url: c.thumbnail,
       player_url: c.player,
       duration_s: c.runtime_seconds,
-      xp_reward: 95,
+      xp_reward: 110,
       chapters: c.chapters || [],
     })) : []);
     shelf.innerHTML = list.map((f) => {
+      const code = String(f.item_id || '').replace(/^cinema-/, '');
+      const i18nMeta = (window.TranaI18n && window.TranaI18n.getCinemaMeta) ? window.TranaI18n.getCinemaMeta(code) : null;
+      const title = (lang === 'sv' && i18nMeta && i18nMeta.title) ? i18nMeta.title : f.title;
+      const hook = (lang === 'sv' && i18nMeta && i18nMeta.hook) ? i18nMeta.hook : (f.hook_line || f.description || '');
       const thumb = (f.thumbnail_url || '').replace(/^\//, './');
-      const mins = Math.max(1, Math.round((f.duration_s || 900) / 60));
+      const mins = Math.max(1, Math.round((f.duration_s || 180) / 60));
       const chCount = (f.chapters || []).length;
       return `
         <article class="cinema-poster-card" data-open-cinema="${esc(f.item_id)}">
           <div class="cinema-poster-media">
-            <img src="${esc(thumb)}" alt="${esc(f.title)}" loading="lazy">
-            <span class="cinema-play-pill">▶ 3D THEATER · ${mins}m</span>
-            <span class="cinema-xp-pill mono">+${f.xp_reward || 90} XP</span>
+            <img src="${esc(thumb)}" alt="${esc(title)}" loading="lazy">
+            <span class="cinema-play-pill">▶ 3D · ${mins}m</span>
+            <span class="cinema-sv-dub-badge mono">🇸🇪 SV + 🇬🇧 EN</span>
+            <span class="cinema-xp-pill mono">+${f.xp_reward || 110} XP</span>
           </div>
           <div class="cinema-poster-body">
-            <h3>${esc(f.title)}</h3>
-            <p class="muted sm">${esc(f.hook_line || f.description || '')}</p>
-            <div class="mono sm muted">${chCount} chapters · Interactive Three.js + Audio</div>
+            <h3>${esc(title)}</h3>
+            <p class="muted sm">${esc(hook)}</p>
+            <div class="mono sm muted">${chCount} ${lang === 'sv' ? 'kapitel · Svensk & Engelsk röst' : 'chapters · Swedish & English dubs'}</div>
           </div>
         </article>`;
     }).join('');
@@ -1691,7 +1716,7 @@
   async function loadDiscoverFeed() {
     const acct = encodeURIComponent(session.account_id || 'guest');
     const fmt = encodeURIComponent(discoverFormatFilter || '');
-    const { status, json } = await api(`/api/public/discover?account=${acct}&format=${fmt}&limit=24`);
+    const { status, json } = await api(`/api/public/discover?account=${acct}&format=${fmt}&limit=40`);
     if (status === 200 && json && json.ok) {
       discoverData = json;
       updateBuilderHud(json.profile, json.quests);
@@ -1728,8 +1753,13 @@
       const id = openCin.dataset.openCinema;
       const found = ((discoverData && discoverData.recommended) || []).map((r) => r.item).find((x) => x.item_id === id);
       const code = id.replace(/^cinema-/, '');
-      window.TranaLabs.openCinemaTheater(found || code, {
-        onComplete: (ep, xp) => recordFeedEngagement(id, 'Complete', xp || 95),
+      const lang = currentUiLang();
+      const base = found ? Object.assign({}, found) : { item_id: id, player_url: `./cinema/${code}/Live.html` };
+      const rawUrl = (base.player_url || `./cinema/${code}/Live.html`).replace(/^\//, './');
+      base.player_url = rawUrl.includes('?') ? `${rawUrl}&lang=${lang}` : `${rawUrl}?lang=${lang}`;
+      window.TranaLabs.openCinemaTheater(base, {
+        lang,
+        onComplete: (ep, xp) => recordFeedEngagement(id, 'Complete', xp || 115),
         onAskKindly: (topic, prompt) => jumpToKindlyWithPrompt(topic, prompt),
       });
       return;
@@ -1759,9 +1789,51 @@
     };
   }
 
+  // Listen for interactive Pause-and-Play Lab launch messages from inside 3D Cinema iframes!
+  window.addEventListener('message', (ev) => {
+    const data = ev && ev.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'trana:launchLab' && data.labId) {
+      if (window.TranaLabs && window.TranaLabs.closeCinemaTheater) window.TranaLabs.closeCinemaTheater();
+      setTab('discover');
+      mountFeaturedLab(data.labId);
+      const p = $('featured-lab-panel');
+      if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (data.type === 'trana:openTutor') {
+      jumpToKindlyWithPrompt(data.topic || 'Physics', data.prompt || '');
+    }
+  });
+
+  // Wire topbar SV/EN language switcher + Qwen4-35B AI Tutor buttons + iPad device hardening
+  if (window.TranaDevice && window.TranaDevice.init) {
+    window.TranaDevice.init();
+  }
+  if (window.TranaI18n) {
+    document.querySelectorAll('[data-lang-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => window.TranaI18n.setLang(btn.dataset.langPick));
+    });
+    window.TranaI18n.applyDomTranslations(document);
+    window.addEventListener('trana:langchange', () => {
+      window.TranaI18n.applyDomTranslations(document);
+      const lang = currentUiLang();
+      if ($('btn-open-ai-tutor')) $('btn-open-ai-tutor').textContent = lang === 'sv' ? '🤖 Prata med AI' : '🤖 Talk to AI';
+      if ($('btn-hud-ask-ai')) $('btn-hud-ask-ai').textContent = lang === 'sv' ? '🤖 Fråga Kindly (Qwen4-35B)' : '🤖 Ask Kindly (Qwen4-35B)';
+      if (discoverData && discoverData.recommended) {
+        renderCinemaPosterShelf(discoverData.recommended.map((r) => r.item));
+      }
+      mountFeaturedLab(activeFeaturedLab);
+    });
+  }
+  if ($('btn-open-ai-tutor')) {
+    $('btn-open-ai-tutor').onclick = () => jumpToKindlyWithPrompt('Physics', '');
+  }
+  if ($('btn-hud-ask-ai')) {
+    $('btn-hud-ask-ai').onclick = () => jumpToKindlyWithPrompt('Chemistry', '');
+  }
+
   refresh();
   loadDiscoverFeed();
-  mountFeaturedLab('voxel-physics');
+  mountFeaturedLab('atom-chemistry-lab');
   if (window.location.pathname.startsWith('/groups/')) {
     const slug = decodeURIComponent(window.location.pathname.slice('/groups/'.length).split('/')[0] || 'foreman-feed');
     if ($('scoped-group-select')) $('scoped-group-select').value = slug;

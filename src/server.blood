@@ -447,8 +447,47 @@ priv struct TranaNodeStateV22 {
     pub org_groups: OrgGroupsState,
 }
 
-/// Complete v2.3.0 unified node state combining core Trana + PublicGate + Governance +
-/// Marketplace + CID/Gossip + Scoped Orgs/Groups + Distributed Curiosity Content Engine.
+@derive(std.Json)
+pub struct RegisterDubApiReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub media_id: str,
+    pub track: DubTrack,
+}
+
+@derive(std.Json)
+pub struct DubCatalogResp {
+    pub ok: bool,
+    pub version: str,
+    pub supported_langs: Vec<str>,
+    pub manifests: Vec<MediaDubManifest>,
+}
+
+@derive(std.Json)
+pub struct DubResolveResp {
+    pub ok: bool,
+    pub media_id: str,
+    pub requested_lang: str,
+    pub track: Option<DubTrack>,
+    pub manifest: Option<MediaDubManifest>,
+}
+
+/// Legacy v2.3.0 disk layout kept for zero-loss automatic migration into v2.4.0.
+@derive(std.Json)
+priv struct TranaNodeStateV23 {
+    pub core: TranaState,
+    pub public_gate: PublicGateState,
+    pub governance: GovernanceState,
+    pub marketplace: MarketplaceState,
+    pub cid_store: CidStore,
+    pub gossip: GossipLog,
+    pub org_groups: OrgGroupsState,
+    pub content_engine: ContentEngineState,
+}
+
+/// Complete v2.4.0 unified node state combining core Trana + PublicGate + Governance +
+/// Marketplace + CID/Gossip + Scoped Orgs/Groups + Distributed Curiosity Content Engine +
+/// Multi-Language Dubbing Catalog + Qwen4-35B / Socratic AI Tutor Sessions.
 @derive(std.Json)
 pub struct TranaNodeState {
     pub core: TranaState,
@@ -459,6 +498,8 @@ pub struct TranaNodeState {
     pub gossip: GossipLog,
     pub org_groups: OrgGroupsState,
     pub content_engine: ContentEngineState,
+    pub dub_catalog: DubCatalogState,
+    pub tutor_state: TutorState,
 }
 
 priv struct ServerBox {
@@ -891,10 +932,13 @@ pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSta
         gossip: move glog,
         org_groups: empty_org_groups_state(),
         content_engine: seed_content_engine(network_id, now_s),
+        dub_catalog: seed_dub_catalog(now_s),
+        tutor_state: seed_tutor_state(),
     }
     ensure_v21_enhancements(mut ns, now_s)
     ensure_v22_org_groups(mut ns, now_s)
     ensure_v23_content_engine(mut ns, now_s)
+    ensure_v24_state(mut ns, now_s)
     ns
 }
 
@@ -915,20 +959,99 @@ pub fn ensure_v23_content_engine(mut ns: TranaNodeState, now_s: u64) {
     }
 }
 
-/// Decode persisted JSON state supporting zero-loss migration from v2.1.0 / v2.2.0 -> v2.3.0.
+priv fn ensure_science_cinema_dubs(mut cat: DubCatalogState, st: TranaState, now_s: u64) {
+    let root = make_root_grant(st.network_id.clone(), now_s)
+    let eps: Vec<str> = ["17", "18"]
+    for ep in eps {
+        let mid = "cinema-$ep"
+        if find_dub_manifest(cat, mid).is_none() {
+            let en_t = DubTrack {
+                lang_code: "en",
+                lang_label: "English",
+                voice_model: "en_US-lessac-medium",
+                audio_url: "/cinema/$ep/mix.m4a",
+                vtt_url: "/cinema/$ep/dubs/en.vtt",
+                subs_json_url: "/cinema/$ep/dubs/en.json",
+                duration_s: 190,
+                lufs_tenths: -145,
+                audio_cid: "",
+                vtt_cid: "",
+                verified: true,
+                created_at_s: now_s,
+            }
+            let _ = register_dub_track(st, mut cat, .Some(root.clone()), mid.clone(), en_t, now_s) catch {
+                _ => MediaDubManifest { media_id: "", default_lang: "sv", tracks: [], manifest_cid: "", updated_at_s: now_s }
+            }
+            let sv_t = DubTrack {
+                lang_code: "sv",
+                lang_label: "Svenska",
+                voice_model: "sv_SE-nst-medium",
+                audio_url: "/cinema/$ep/dubs/sv.m4a",
+                vtt_url: "/cinema/$ep/dubs/sv.vtt",
+                subs_json_url: "/cinema/$ep/dubs/sv.json",
+                duration_s: 190,
+                lufs_tenths: -145,
+                audio_cid: "",
+                vtt_cid: "",
+                verified: true,
+                created_at_s: now_s,
+            }
+            let _ = register_dub_track(st, mut cat, .Some(root.clone()), mid, sv_t, now_s) catch {
+                _ => MediaDubManifest { media_id: "", default_lang: "sv", tracks: [], manifest_cid: "", updated_at_s: now_s }
+            }
+        }
+    }
+}
+
+/// Idempotently upgrade any node state to v2.4.0: adds 4 Real Physics & Chemistry Labs,
+/// 6 bilingual (SV + EN) 3D Cinema episodes (13..18), 4 Science Quests, and full SV/EN dub catalog.
+pub fn ensure_v24_state(mut ns: TranaNodeState, now_s: u64) {
+    ns.core.version = "2.4.0"
+    upgrade_content_engine_v24(mut ns.content_engine, ns.core.network_id.clone(), now_s)
+    if ns.dub_catalog.manifests.is_empty() {
+        ns.dub_catalog = seed_dub_catalog(now_s)
+    }
+    ensure_science_cinema_dubs(mut ns.dub_catalog, ns.core, now_s)
+}
+
+/// Decode persisted JSON state supporting zero-loss migration from v2.1.0 / v2.2.0 / v2.3.0 -> v2.4.0.
 pub fn decode_node_state_with_migration(
     raw: str,
     node_id: str,
     network_id: str,
     now_s: u64,
 ) -> TranaNodeState {
-    let v23_res = try std.json.decode<TranaNodeState>(raw)
-    match v23_res {
+    let v24_res = try std.json.decode<TranaNodeState>(raw)
+    match v24_res {
         .Ok(decoded) => {
             ensure_v21_enhancements(mut decoded, now_s)
             ensure_v22_org_groups(mut decoded, now_s)
             ensure_v23_content_engine(mut decoded, now_s)
+            ensure_v24_state(mut decoded, now_s)
             return decoded
+        },
+        .Err(_) => {},
+    }
+    let v23_res = try std.json.decode<TranaNodeStateV23>(raw)
+    match v23_res {
+        .Ok(v23) => {
+            let upgraded = TranaNodeState {
+                core: move v23.core,
+                public_gate: move v23.public_gate,
+                governance: move v23.governance,
+                marketplace: move v23.marketplace,
+                cid_store: move v23.cid_store,
+                gossip: move v23.gossip,
+                org_groups: move v23.org_groups,
+                content_engine: move v23.content_engine,
+                dub_catalog: seed_dub_catalog(now_s),
+                tutor_state: seed_tutor_state(),
+            }
+            ensure_v21_enhancements(mut upgraded, now_s)
+            ensure_v22_org_groups(mut upgraded, now_s)
+            ensure_v23_content_engine(mut upgraded, now_s)
+            ensure_v24_state(mut upgraded, now_s)
+            return upgraded
         },
         .Err(_) => {},
     }
@@ -944,10 +1067,13 @@ pub fn decode_node_state_with_migration(
                 gossip: move v22.gossip,
                 org_groups: move v22.org_groups,
                 content_engine: seed_content_engine(network_id, now_s),
+                dub_catalog: seed_dub_catalog(now_s),
+                tutor_state: seed_tutor_state(),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
             ensure_v23_content_engine(mut upgraded, now_s)
+            ensure_v24_state(mut upgraded, now_s)
             return upgraded
         },
         .Err(_) => {},
@@ -964,10 +1090,13 @@ pub fn decode_node_state_with_migration(
                 gossip: move v21.gossip,
                 org_groups: empty_org_groups_state(),
                 content_engine: seed_content_engine(network_id, now_s),
+                dub_catalog: seed_dub_catalog(now_s),
+                tutor_state: seed_tutor_state(),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
             ensure_v23_content_engine(mut upgraded, now_s)
+            ensure_v24_state(mut upgraded, now_s)
             return upgraded
         },
         .Err(_) => {},
@@ -1202,6 +1331,12 @@ pub fn mime_type_for_path(path: str) -> str {
     if low.ends_with(".json") {
         return "application/json; charset=utf-8"
     }
+    if low.ends_with(".webmanifest") {
+        return "application/manifest+json; charset=utf-8"
+    }
+    if low.ends_with(".vtt") {
+        return "text/vtt; charset=utf-8"
+    }
     if low.ends_with(".md") {
         return "text/markdown; charset=utf-8"
     }
@@ -1254,7 +1389,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.3.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1320,10 +1455,11 @@ priv fn resolve_cinema_dir(web_dir: str, explicit_dir: str) -> str needs { std.s
     // Probe sibling repos relative to web_dir's parent repo directory
     let repo_dir = std.path.parent(web_dir) catch { NotFound { .. } => "." }
     let dev_dir = std.path.parent(repo_dir) catch { NotFound { .. } => ".." }
-    candidates.push(std.path.join(dev_dir.clone(), "trana-web/site/cinema"))
-    candidates.push(std.path.join(dev_dir, "trana-video-stage/site/cinema"))
-    candidates.push("../trana-web/site/cinema")
+    // Prefer trana-video-stage/site/cinema (live Swedish/English dubs & episodes 07..18) first
+    candidates.push(std.path.join(dev_dir.clone(), "trana-video-stage/site/cinema"))
+    candidates.push(std.path.join(dev_dir, "trana-web/site/cinema"))
     candidates.push("../trana-video-stage/site/cinema")
+    candidates.push("../trana-web/site/cinema")
 
     for cand in candidates {
         let exists = std.sys.Fs.exists(cand.clone()) catch {
@@ -1378,7 +1514,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.3.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.23\r\nX-Trana-Version: 2.4.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -1711,6 +1847,30 @@ priv fn try_handle_static_request(
         if path == "/feed_labs.css" || path == "/assets/feed_labs.css" {
             return .Some(serve_static_file(web_dir, "feed_labs.css", "text/css; charset=utf-8", is_head))
         }
+        if path == "/feed_labs_v2.js" || path == "/assets/feed_labs_v2.js" {
+            return .Some(serve_static_file(web_dir, "feed_labs_v2.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/feed_labs_v2.css" || path == "/assets/feed_labs_v2.css" {
+            return .Some(serve_static_file(web_dir, "feed_labs_v2.css", "text/css; charset=utf-8", is_head))
+        }
+        if path == "/science_labs.js" || path == "/assets/science_labs.js" {
+            return .Some(serve_static_file(web_dir, "science_labs.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/science_labs.css" || path == "/assets/science_labs.css" {
+            return .Some(serve_static_file(web_dir, "science_labs.css", "text/css; charset=utf-8", is_head))
+        }
+        if path == "/i18n_sv.js" || path == "/assets/i18n_sv.js" {
+            return .Some(serve_static_file(web_dir, "i18n_sv.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/ipad_tutor.js" || path == "/assets/ipad_tutor.js" {
+            return .Some(serve_static_file(web_dir, "ipad_tutor.js", "application/javascript; charset=utf-8", is_head))
+        }
+        if path == "/ipad_tutor.css" || path == "/assets/ipad_tutor.css" {
+            return .Some(serve_static_file(web_dir, "ipad_tutor.css", "text/css; charset=utf-8", is_head))
+        }
+        if path == "/manifest.webmanifest" || path == "/assets/manifest.webmanifest" {
+            return .Some(serve_static_file(web_dir, "manifest.webmanifest", "application/manifest+json; charset=utf-8", is_head))
+        }
         if path == "/vision" {
             return .Some(serve_static_file(web_dir, "vision.md", "text/markdown; charset=utf-8", is_head))
         }
@@ -1759,6 +1919,16 @@ priv fn try_handle_lockfree_request(
             let raw_cid = path[11..path.len()].clone()
             let range_hdr = extract_header_val(header_text, "range", "Range")
             return .Some(serve_voice_file(data_dir, raw_cid, range_hdr, is_head))
+        }
+        if (method == "GET" || is_head) && path.starts_with("/api/public/tutor/audio/") {
+            let rel_audio = path[24..path.len()].clone()
+            let range_hdr = extract_header_val(header_text, "range", "Range")
+            let tts_dir = std.path.join(data_dir, "tutor-tts")
+            return .Some(serve_cinema_file(tts_dir, rel_audio, range_hdr, is_head))
+        }
+        if method == "GET" && path == "/api/public/tutor/topics" {
+            let topics_resp = TutorTopicsResp { ok: true, topics: list_tutor_topics() }
+            return .Some(json_ok(std.json.encode(topics_resp)))
         }
         if method == "GET" && path == "/api/rust-cells" {
             let cached_json = std.sync.Shared.with_mutex(rust_cache) { c =>
@@ -2025,6 +2195,67 @@ priv fn handle_stateful_api_request(
     // API: List Distributed ContentPacks (`GET /api/feed/packs`)
     if method == "GET" && path == "/api/feed/packs" {
         return ok_no_snap(json_ok(std.json.encode(ns.content_engine.packs)))
+    }
+
+    // API: Multi-Language Dubbing Catalog (`GET /api/public/dubs` & `?media_id=&lang=`)
+    if method == "GET" && path == "/api/public/dubs" {
+        let mid = parse_query_param(raw_path, "media_id")
+        let lang = parse_query_param(raw_path, "lang")
+        if !mid.is_empty() {
+            let resolved = resolve_dub_track(ns.dub_catalog, mid, if lang.is_empty() { "sv" } else { lang })
+            let man = find_dub_manifest(ns.dub_catalog, mid)
+            let dresp = DubResolveResp {
+                ok: resolved.is_some(),
+                media_id: mid,
+                requested_lang: if lang.is_empty() { "sv" } else { lang },
+                track: move resolved,
+                manifest: move man,
+            }
+            return ok_no_snap(json_ok(std.json.encode(dresp)))
+        }
+        let cat_resp = DubCatalogResp {
+            ok: true,
+            version: ns.core.version.clone(),
+            supported_langs: ns.dub_catalog.supported_langs.clone(),
+            manifests: ns.dub_catalog.manifests.clone(),
+        }
+        return ok_no_snap(json_ok(std.json.encode(cat_resp)))
+    }
+
+    // POST /api/dubs/register — Capability-gated (`Right.MediaPublish`) dub registration from Content Factory
+    if method == "POST" && path == "/api/dubs/register" {
+        let req = std.json.decode<RegisterDubApiReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid dub register json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g = find_grant_by_id(ns.core, gid)
+        let man = register_dub_track(ns.core, mut ns.dub_catalog, g, req.media_id, req.track, now_s) catch {
+            e => return ok_no_snap(json_err("403 Forbidden", err_name(e), "dub registration capability or loudness gate denied"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(man)), move snap)
+    }
+
+    // GET /api/public/tutor/topics — Real Physics, Chemistry & STEM topics (also works in pure VM tests)
+    if method == "GET" && path == "/api/public/tutor/topics" {
+        let topics_resp = TutorTopicsResp { ok: true, topics: list_tutor_topics() }
+        return ok_no_snap(json_ok(std.json.encode(topics_resp)))
+    }
+
+    // POST /api/public/tutor/chat — Deterministic VM/offline fallback path (live server runs non-blocking Qwen4-35B path first)
+    if method == "POST" && path == "/api/public/tutor/chat" {
+        if !ns.public_gate.public_enabled {
+            return ok_no_snap(json_err("403 Forbidden", "PublicGateDisabled", "public tutor paused by trana.public:off"))
+        }
+        let req = std.json.decode<TutorChatReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid tutor chat json"))
+        }
+        let fb = tutor_fallback_reply(req.message, req.lang, req.level, req.topic_hint)
+        let resp = record_tutor_exchange(mut ns.tutor_state, req, fb.reply, "blood-socratic-offline", now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "tutor chat rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
     }
 
     // POST /api/feed/engage — Record learner engagement, award XP, unlock quests & personalize feed
@@ -2956,6 +3187,143 @@ pub fn dispatch_http_for_test(
     out.response.to_str() catch { _ => "" }
 }
 
+/// Non-blocking live AI Tutor & Neural Speech handler executing Qwen4-35B-A3B (via our ce-net llm-gateway)
+/// and offline neural Piper TTS strictly OUTSIDE the ServerBox mutex so concurrent traffic never stalls.
+priv fn try_handle_tutor_request(
+    parsed: ParsedHttpRequest,
+    shared_state: std.sync.Shared<std.sync.Mutex<ServerBox>>,
+    data_dir: str,
+    state_path: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Process } {
+    let parts = parse_method_and_path(parsed.header_text)
+    if parts.len() < 2 {
+        return .None
+    }
+    let method = parts[0].clone()
+    let raw_path = parts[1].clone()
+    let path_parts = raw_path.split("?")
+    let path = path_parts[0].clone()
+    if method != "POST" && method != "GET" {
+        return .None
+    }
+
+    if path == "/api/public/tutor/speak" {
+        let sreq = if method == "POST" {
+            let body_str = std.text.from_utf8(parsed.body_bytes.clone()) catch {
+                std.Malformed { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid utf8 tutor speak json")),
+            }
+            std.json.decode<TutorSpeakReq>(body_str) catch {
+                std.json.Bad { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid tutor speak json")),
+            }
+        } else {
+            TutorSpeakReq {
+                text: parse_query_param(raw_path, "text"),
+                lang: parse_query_param(raw_path, "lang"),
+            }
+        }
+        let lang = normalize_tutor_lang(sreq.lang)
+        let clean = tutor_sanitize_tts_text(sreq.text)
+        if clean.is_empty() {
+            return .Some(json_err("400 Bad Request", "InvalidInput", "empty text for speech synthesis"))
+        }
+        let tts_dir = std.path.join(data_dir, "tutor-tts")
+        let fname = tutor_tts_cache_filename(lang, clean)
+        let full_target = std.path.join(tts_dir.clone(), fname.clone())
+        let already_cached = std.sys.Fs.exists(full_target) catch {
+            std.sys.IoError { .. } => false,
+        }
+        match tutor_synthesize_speech_file(clean, lang, tts_dir) {
+            .Some(_) => {
+                let sresp = TutorSpeakResp {
+                    ok: true,
+                    lang: lang,
+                    audio_url: "./api/public/tutor/audio/$fname",
+                    cached: already_cached,
+                    engine: "piper-neural",
+                }
+                return .Some(json_ok(std.json.encode(sresp)))
+            },
+            .None => {
+                let sresp = TutorSpeakResp {
+                    ok: false,
+                    lang: lang,
+                    audio_url: "",
+                    cached: false,
+                    engine: "browser-speech-fallback",
+                }
+                return .Some(json_ok(std.json.encode(sresp)))
+            },
+        }
+    }
+
+    if path == "/api/public/tutor/chat" {
+        let req = if method == "POST" {
+            let body_str = std.text.from_utf8(parsed.body_bytes.clone()) catch {
+                std.Malformed { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid utf8 tutor chat json")),
+            }
+            std.json.decode<TutorChatReq>(body_str) catch {
+                std.json.Bad { .. } => return .Some(json_err("400 Bad Request", "BadJson", "invalid tutor chat json")),
+            }
+        } else {
+            let q_msg = parse_query_param(raw_path, "q")
+            let eff_msg = if !q_msg.is_empty() { q_msg } else { parse_query_param(raw_path, "message") }
+            TutorChatReq {
+                learner_id: parse_query_param(raw_path, "learner_id"),
+                message: eff_msg,
+                lang: parse_query_param(raw_path, "lang"),
+                level: parse_query_param(raw_path, "level"),
+                topic_hint: parse_query_param(raw_path, "topic_hint"),
+                use_live_llm: parse_query_param(raw_path, "use_live_llm") != "false",
+            }
+        }
+        let lid = if req.learner_id.trim().is_empty() { "guest" } else { req.learner_id.trim() }
+        let lang = normalize_tutor_lang(req.lang)
+        let level = normalize_tutor_level(req.level)
+
+        // Short critical section: check kill switch + snapshot recent session turns
+        let pre = std.sync.Shared.with_mutex(shared_state) { sbox =>
+            let enabled = sbox.ns.public_gate.public_enabled
+            let turns: Vec<TutorTurn> = match tutor_get_session(sbox.ns.tutor_state, lid) {
+                .Some(sess) => sess.turns.clone(),
+                .None => [],
+            }
+            (enabled, move turns)
+        }
+        if !pre.0 {
+            return .Some(json_err("403 Forbidden", "PublicGateDisabled", "public tutor paused by trana.public:off"))
+        }
+
+        // Run Qwen4-35B-A3B via our ce-net llm-gateway STRICTLY OUTSIDE the mutex!
+        let reply_text = ""
+        let engine_used = "blood-socratic-offline"
+        if req.use_live_llm && tutor_is_kid_safe(req.message) && !req.message.trim().is_empty() && req.message.len() <= 1500 {
+            if tutor_live_llm_query_with_engine(req.message, lang, level, pre.1) is .Some(llm_res) {
+                reply_text = llm_res.reply
+                engine_used = llm_res.engine_used
+            }
+        }
+        if reply_text.is_empty() {
+            let fb = tutor_fallback_reply(req.message, lang, level, req.topic_hint)
+            reply_text = fb.reply
+            engine_used = "blood-socratic-offline"
+        }
+
+        // Short critical section: record turn & persist snapshot
+        let resp_bytes = std.sync.Shared.with_mutex(shared_state) { mut sbox =>
+            sbox.req_tick += 1
+            let ts = now_secs(sbox.req_tick)
+            let recorded = record_tutor_exchange(mut sbox.ns.tutor_state, req, reply_text, engine_used, ts) catch {
+                e => return json_err(auth_err_status(e), err_name(e), "tutor exchange rejected")
+            }
+            write_snapshot_file(state_path, std.json.encode(sbox.ns))
+            json_ok(std.json.encode(recorded))
+        }
+        return .Some(move resp_bytes)
+    }
+
+    .None
+}
+
 priv fn run_http_worker(
     move rx: std.sync.Receiver<std.os.Fd>,
     move shared_state: std.sync.Shared<std.sync.Mutex<ServerBox>>,
@@ -2966,7 +3334,7 @@ priv fn run_http_worker(
     cinema_dir: str,
     data_dir: str,
     state_path: str,
-) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
+) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let buf = std.bytes.Bytes.with_capacity(65536)
     loop (handled: u64 = 0) {
         let conn = rx.recv() catch {
@@ -2976,6 +3344,10 @@ priv fn run_http_worker(
             if try_handle_lockfree_request(web_dir, cinema_dir, data_dir, rust_cache, parsed.header_text) is .Some(resp) {
                 std.sys.Net.send(conn, resp.view_of()) catch {
                     std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: static socket send error")
+                }
+            } else if try_handle_tutor_request(parsed, shared_state, data_dir, state_path) is .Some(tresp) {
+                std.sys.Net.send(conn, tresp.view_of()) catch {
+                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("trana-blood: tutor socket send error")
                 }
             } else if try_handle_voice_upload(parsed, shared_state, data_dir) is .Some(vresp) {
                 std.sys.Net.send(conn, vresp.view_of()) catch {
@@ -3037,7 +3409,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.3.0 concurrent (16 workers + curiosity content engine + 6 cinema + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.4.0 concurrent (16 workers + Qwen4-35B tutor + real physics/chem labs + 12 SV/EN 3D cinema + voice Range 206) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)

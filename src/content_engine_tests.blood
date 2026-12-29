@@ -773,10 +773,10 @@ test "ce_http_discover_engage_and_public_feed_zero_grant_leak" {
     assert(!pub_resp.contains("g-root-cenet"))
     assert(!pub_resp.contains("g-public-onboarding"))
 
-    // 2. GET /api/public/discover returns personalized recommendations + profile + quests
+    // 2. GET /api/public/discover returns personalized recommendations + profile + quests (v2.4.0 = 29 items!)
     let disc_resp = dispatch_http_for_test(mut ns, "GET /api/public/discover?account=acct:little-bro&limit=6 HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 2)
     assert(disc_resp.contains("200 OK"))
-    assert(disc_resp.contains("\"total_items\":19"))
+    assert(disc_resp.contains("\"total_items\":29"))
     assert(disc_resp.contains("\"rank_title\":\"Curious Explorer\""))
     assert(disc_resp.contains("why_recommended"))
 
@@ -794,4 +794,25 @@ test "ce_http_discover_engage_and_public_feed_zero_grant_leak" {
     let bad_ingest_body = "{\"grant_id\":\"\",\"pack\":{\"pack_id\":\"p1\",\"title\":\"t\",\"description\":\"d\",\"publisher\":\"x\",\"source_network\":\"ext\",\"items\":[],\"quests\":[],\"pack_cid\":\"cid:pack-fake\",\"published_at_s\":0}}"
     let bad_resp = dispatch_http_for_test(mut ns, "POST /api/feed/packs/ingest HTTP/1.1\r\nHost: ce.local\r\nContent-Type: application/json\r\n\r\n$bad_ingest_body", now + 4)
     assert(bad_resp.contains("403 Forbidden"))
+
+    // 5. v2.4.0 GET /api/public/dubs returns Swedish + English manifests for cinema-07..18
+    let dubs_resp = dispatch_http_for_test(mut ns, "GET /api/public/dubs?media_id=cinema-17&lang=sv HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 5)
+    assert(dubs_resp.contains("200 OK"))
+    assert(dubs_resp.contains("/cinema/17/dubs/sv.m4a"))
+
+    // 6. v2.4.0 GET /api/public/tutor/topics & POST /api/public/tutor/chat (offline VM path) work in Swedish!
+    let topics_resp = dispatch_http_for_test(mut ns, "GET /api/public/tutor/topics HTTP/1.1\r\nHost: app.trana.app\r\n\r\n", now + 6)
+    assert(topics_resp.contains("200 OK"))
+    assert(topics_resp.contains("atom-chemistry-lab"))
+    let chat_body = "{\"learner_id\":\"acct:little-bro\",\"message\":\"Hur fungerar Ohms lag V = I * R?\",\"lang\":\"sv\",\"level\":\"explorer\",\"topic_hint\":\"electricity\",\"use_live_llm\":false}"
+    let chat_resp = dispatch_http_for_test(mut ns, "POST /api/public/tutor/chat HTTP/1.1\r\nHost: app.trana.app\r\nContent-Type: application/json\r\n\r\n$chat_body", now + 7)
+    assert(chat_resp.contains("200 OK"))
+    assert(chat_resp.contains("\"ok\":true"))
+    assert(chat_resp.contains("\"lang\":\"sv\""))
+    assert(chat_resp.contains("circuit-ohm-lab"))
+
+    // 7. v2.4.0 POST /api/dubs/register without grant fails closed (403 Forbidden)
+    let bad_dub = "{\"grant_id\":\"\",\"media_id\":\"cinema-17\",\"track\":{\"lang_code\":\"de\",\"lang_label\":\"Deutsch\",\"voice_model\":\"de_DE\",\"audio_url\":\"/cinema/17/dubs/de.m4a\",\"vtt_url\":\"/cinema/17/dubs/de.vtt\",\"subs_json_url\":\"/cinema/17/dubs/de.json\",\"duration_s\":180,\"lufs_tenths\":-140,\"audio_cid\":\"\",\"vtt_cid\":\"\",\"verified\":true,\"created_at_s\":0}}"
+    let bad_dub_resp = dispatch_http_for_test(mut ns, "POST /api/dubs/register HTTP/1.1\r\nHost: ce.local\r\nContent-Type: application/json\r\n\r\n$bad_dub", now + 8)
+    assert(bad_dub_resp.contains("403 Forbidden"))
 }

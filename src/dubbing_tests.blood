@@ -1,0 +1,359 @@
+namespace trana
+
+// =============================================================================
+// Comprehensive Blood VM Test Suite for `src/dubbing.blood`
+// All test names start with `dub_` for `blood test trana.dub_ --engine vm`.
+// =============================================================================
+
+priv fn dub_test_publisher_grant(now: u64) -> CapGrant {
+    CapGrant {
+        grant_id: "g-dub-pub",
+        issuer: "ce-net:root",
+        subject: "acct:studio",
+        rights: [Right.MediaPublish, Right.MediaRead],
+        allowed_spaces: ["learn", "global"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 3600,
+        revoked: false,
+    }
+}
+
+priv fn dub_test_sample_track(lang: str, label: str, lufs: i64, audio_url: str, vtt_url: str) -> DubTrack {
+    DubTrack {
+        lang_code: lang.clone(),
+        lang_label: label.clone(),
+        voice_model: "piper:sv_SE-nst-medium",
+        audio_url: audio_url.clone(),
+        vtt_url: vtt_url.clone(),
+        subs_json_url: "/cinema/07/dubs/sv.json",
+        duration_s: 969,
+        lufs_tenths: lufs,
+        audio_cid: "cid:sha256-testaudio001",
+        vtt_cid: "cid:sha256-testvtt001",
+        verified: true,
+        created_at_s: 0,
+    }
+}
+
+test "dub_seed_catalog_covers_all_ten_cinema_episodes_en_and_sv" {
+    let now: u64 = 1798502400
+    let cat = seed_dub_catalog(now)
+
+    assert(cat.manifests.len() == 10)
+    assert(cat.supported_langs.len() == 2)
+    assert(cat.supported_langs[0] == "en")
+    assert(cat.supported_langs[1] == "sv")
+
+    let ids: Vec<str> = [
+        "07", "08", "09", "10", "11", "12", "13", "14", "15", "16",
+    ]
+    for ep in ids {
+        let mid = "cinema-$ep"
+        let .Some(m) = find_dub_manifest(cat, mid) else {
+            assert(false)
+            return
+        }
+        assert(m.default_lang == "en")
+        assert(m.tracks.len() == 2)
+        assert(verify_manifest_cid(m))
+
+        let .Some(en) = resolve_dub_track(cat, mid, "en") else {
+            assert(false)
+            return
+        }
+        assert(en.audio_url == "/cinema/$ep/mix.m4a")
+        assert(en.vtt_url == "/cinema/$ep/dubs/en.vtt")
+        assert(en.subs_json_url == "/cinema/$ep/dubs/en.json")
+        assert(en.lufs_tenths == -140)
+        assert(en.verified)
+
+        let .Some(sv) = resolve_dub_track(cat, mid, "sv") else {
+            assert(false)
+            return
+        }
+        assert(sv.audio_url == "/cinema/$ep/dubs/sv.m4a")
+        assert(sv.vtt_url == "/cinema/$ep/dubs/sv.vtt")
+        assert(sv.subs_json_url == "/cinema/$ep/dubs/sv.json")
+        assert(sv.lufs_tenths == -140)
+        assert(sv.voice_model == "piper:sv_SE-nst-medium")
+    }
+}
+
+test "dub_register_track_fail_closed_auth_and_loudness_guard" {
+    let now: u64 = 1798502400
+    let st = seed_universe("test-node", "ce-net-main", now)
+    let cat = seed_dub_catalog(now)
+    let good_track = dub_test_sample_track("sv", "Svenska", -140, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+
+    // 1. Missing grant fails closed
+    let missing = try register_dub_track(st, mut cat, .None, "cinema-07", good_track, now + 10)
+    assert(missing.is_err())
+
+    // 2. Wrong right (MediaRead only, lacks MediaPublish) fails closed
+    let reader = CapGrant {
+        grant_id: "g-ro-dub",
+        issuer: "ce-net:root",
+        subject: "acct:viewer",
+        rights: [Right.MediaRead, Right.Health],
+        allowed_spaces: ["learn"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 3600,
+        revoked: false,
+    }
+    let wrong_right = try register_dub_track(st, mut cat, .Some(move reader), "cinema-07", good_track, now + 10)
+    assert(wrong_right.is_err())
+
+    // 3. Revoked grant fails closed
+    let revoked = CapGrant {
+        grant_id: "g-rev-dub",
+        issuer: "ce-net:root",
+        subject: "acct:studio",
+        rights: [Right.MediaPublish],
+        allowed_spaces: ["learn"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 3600,
+        revoked: true,
+    }
+    let rev_res = try register_dub_track(st, mut cat, .Some(move revoked), "cinema-07", good_track, now + 10)
+    assert(rev_res.is_err())
+
+    // 4. Expired grant fails closed
+    let expired = CapGrant {
+        grant_id: "g-exp-dub",
+        issuer: "ce-net:root",
+        subject: "acct:studio",
+        rights: [Right.MediaPublish],
+        allowed_spaces: ["learn"],
+        allowed_networks: ["ce-net-main"],
+        expires_at_s: now + 5,
+        revoked: false,
+    }
+    let exp_res = try register_dub_track(st, mut cat, .Some(move expired), "cinema-07", good_track, now + 10)
+    assert(exp_res.is_err())
+
+    let pub_grant = dub_test_publisher_grant(now)
+
+    // 5. Out-of-range loudness too quiet (-16.1 LUFS) fails closed
+    let too_quiet = dub_test_sample_track("sv", "Svenska", -161, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let quiet_res = try register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", too_quiet, now + 10)
+    assert(quiet_res.is_err())
+
+    // 6. Out-of-range loudness too loud (-11.9 LUFS) fails closed
+    let too_loud = dub_test_sample_track("sv", "Svenska", -119, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let loud_res = try register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", too_loud, now + 10)
+    assert(loud_res.is_err())
+
+    // 7. Path traversal in audio_url fails closed
+    let bad_path = dub_test_sample_track("sv", "Svenska", -140, "/cinema/../etc/passwd", "/cinema/07/dubs/sv.vtt")
+    let path_res = try register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", bad_path, now + 10)
+    assert(path_res.is_err())
+
+    // 8. Exact boundary loudness values (-160 and -120) succeed cleanly
+    let lo_ok = dub_test_sample_track("sv", "Svenska", -160, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let r_lo = try register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", lo_ok, now + 20)
+    assert(r_lo.is_ok())
+
+    let hi_ok = dub_test_sample_track("sv", "Svenska", -120, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let r_hi = try register_dub_track(st, mut cat, .Some(move pub_grant), "cinema-07", hi_ok, now + 30)
+    assert(r_hi.is_ok())
+}
+
+test "dub_register_track_idempotent_upsert_and_new_language" {
+    let now: u64 = 1798502400
+    let st = seed_universe("test-node", "ce-net-main", now)
+    let cat = seed_dub_catalog(now)
+    let pub_grant = dub_test_publisher_grant(now)
+
+    let .Some(before) = find_dub_manifest(cat, "cinema-07") else {
+        assert(false)
+        return
+    }
+    assert(before.tracks.len() == 2)
+    let old_cid = before.manifest_cid.clone()
+
+    // Upsert existing `sv` track (uppercase input normalized to `sv`): track count stays 2
+    let sv_v2 = dub_test_sample_track("SV", "Svenska", -142, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let updated = register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", sv_v2, now + 50) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(updated.tracks.len() == 2)
+    assert(updated.manifest_cid != old_cid)
+    assert(verify_manifest_cid(updated))
+
+    // Idempotent repeat of exact same track yields identical manifest_cid
+    let sv_v2_again = dub_test_sample_track("sv", "Svenska", -142, "/cinema/07/dubs/sv.m4a", "/cinema/07/dubs/sv.vtt")
+    let updated_again = register_dub_track(st, mut cat, .Some(pub_grant.clone()), "cinema-07", sv_v2_again, now + 60) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(updated_again.tracks.len() == 2)
+    assert(updated_again.manifest_cid == updated.manifest_cid)
+
+    // Adding a brand-new language (`es`) grows tracks to 3 and registers `es` in supported_langs
+    let es_track = DubTrack {
+        lang_code: "es",
+        lang_label: "Español",
+        voice_model: "piper:es_ES-davefx-medium",
+        audio_url: "/cinema/07/dubs/es.m4a",
+        vtt_url: "/cinema/07/dubs/es.vtt",
+        subs_json_url: "/cinema/07/dubs/es.json",
+        duration_s: 969,
+        lufs_tenths: -140,
+        audio_cid: "cid:sha256-es07",
+        vtt_cid: "cid:sha256-esvtt07",
+        verified: true,
+        created_at_s: now + 70,
+    }
+    let with_es = register_dub_track(st, mut cat, .Some(move pub_grant), "cinema-07", es_track, now + 70) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(with_es.tracks.len() == 3)
+    assert(cat.supported_langs.len() == 3)
+    assert(verify_manifest_cid(with_es))
+    let .Some(resolved_es) = resolve_dub_track(cat, "cinema-07", "es-MX") else {
+        assert(false)
+        return
+    }
+    assert(resolved_es.lang_code == "es")
+}
+
+test "dub_deterministic_blake3_cids_and_order_independence" {
+    let now: u64 = 1798502400
+    let t_en = dub_test_sample_track("en", "English", -140, "/cinema/08/mix.m4a", "/cinema/08/dubs/en.vtt")
+    let t_sv = dub_test_sample_track("sv", "Svenska", -140, "/cinema/08/dubs/sv.m4a", "/cinema/08/dubs/sv.vtt")
+
+    let cid1 = compute_dub_track_cid(t_sv)
+    let cid2 = compute_dub_track_cid(t_sv)
+    assert(cid1 == cid2)
+    assert(cid1.starts_with("cid:dub-"))
+    assert(cid1.len() == 72)
+
+    // 1-field tamper changes track CID deterministically
+    let tampered = t_sv.clone()
+    tampered.lufs_tenths = -139
+    assert(compute_dub_track_cid(tampered) != cid1)
+
+    // Manifest CID is deterministic and independent of Vec<DubTrack> order
+    let mcid_a = compute_manifest_cid("cinema-08", "en", [t_en.clone(), t_sv.clone()])
+    let mcid_b = compute_manifest_cid("cinema-08", "en", [t_sv.clone(), t_en.clone()])
+    assert(mcid_a == mcid_b)
+    assert(mcid_a.starts_with("cid:dubm-"))
+    assert(mcid_a.len() == 73)
+
+    // Tampered manifest fails verify_manifest_cid
+    let manifest = MediaDubManifest {
+        media_id: "cinema-08",
+        default_lang: "en",
+        tracks: [move t_en, move t_sv],
+        manifest_cid: move mcid_a,
+        updated_at_s: now,
+    }
+    assert(verify_manifest_cid(manifest))
+    let bad = manifest.clone()
+    bad.tracks[0].audio_url = "/cinema/08/tampered.m4a"
+    assert(!verify_manifest_cid(bad))
+}
+
+test "dub_resolve_track_fallback_chain" {
+    let now: u64 = 1798502400
+    let cat = seed_dub_catalog(now)
+
+    // 1. Exact preferred match
+    let .Some(sv) = resolve_dub_track(cat, "cinema-09", "sv") else {
+        assert(false)
+        return
+    }
+    assert(sv.lang_code == "sv")
+
+    // 2. Regional BCP-47 tag falls back cleanly to base language
+    let .Some(sv_se) = resolve_dub_track(cat, "cinema-09", "sv-SE") else {
+        assert(false)
+        return
+    }
+    assert(sv_se.lang_code == "sv")
+
+    let .Some(en_gb) = resolve_dub_track(cat, "cinema-09", "en-GB") else {
+        assert(false)
+        return
+    }
+    assert(en_gb.lang_code == "en")
+
+    // 3. Unknown preferred language falls back to default_lang / en/sv
+    let .Some(fb) = resolve_dub_track(cat, "cinema-09", "de") else {
+        assert(false)
+        return
+    }
+    assert(fb.lang_code == "en")
+
+    // 4. Custom manifest without en/sv falls back to default_lang, then first track
+    let jp = dub_test_sample_track("ja", "日本語", -140, "/cinema/99/dubs/ja.m4a", "/cinema/99/dubs/ja.vtt")
+    let fr = dub_test_sample_track("fr", "Français", -140, "/cinema/99/dubs/fr.m4a", "/cinema/99/dubs/fr.vtt")
+    let custom_tracks: Vec<DubTrack> = [jp.clone(), fr.clone()]
+    let custom_cid = compute_manifest_cid("cinema-99", "fr", custom_tracks)
+    cat.manifests.push(MediaDubManifest {
+        media_id: "cinema-99",
+        default_lang: "fr",
+        tracks: move custom_tracks,
+        manifest_cid: move custom_cid,
+        updated_at_s: now,
+    })
+    let .Some(def_fb) = resolve_dub_track(cat, "cinema-99", "no") else {
+        assert(false)
+        return
+    }
+    assert(def_fb.lang_code == "fr")
+
+    // Missing default_lang falls back to first track
+    let ko = dub_test_sample_track("ko", "한국어", -140, "/cinema/98/dubs/ko.m4a", "/cinema/98/dubs/ko.vtt")
+    let ko_tracks: Vec<DubTrack> = [move ko]
+    let ko_cid = compute_manifest_cid("cinema-98", "zz", ko_tracks)
+    cat.manifests.push(MediaDubManifest {
+        media_id: "cinema-98",
+        default_lang: "zz",
+        tracks: move ko_tracks,
+        manifest_cid: move ko_cid,
+        updated_at_s: now,
+    })
+    let .Some(first_fb) = resolve_dub_track(cat, "cinema-98", "pt") else {
+        assert(false)
+        return
+    }
+    assert(first_fb.lang_code == "ko")
+
+    // Unknown media returns .None
+    assert(resolve_dub_track(cat, "cinema-does-not-exist", "sv").is_none())
+}
+
+test "dub_catalog_json_round_trip" {
+    let now: u64 = 1798502400
+    let cat = seed_dub_catalog(now)
+    let encoded = std.json.encode(cat)
+    assert(encoded.contains("cinema-07"))
+    assert(encoded.contains("cinema-16"))
+    assert(encoded.contains("/cinema/12/dubs/sv.m4a"))
+
+    let decoded = std.json.decode<DubCatalogState>(encoded) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(decoded.manifests.len() == 10)
+    assert(decoded.supported_langs.len() == 2)
+    for i in 0..10 {
+        assert(decoded.manifests[i].media_id == cat.manifests[i].media_id)
+        assert(decoded.manifests[i].manifest_cid == cat.manifests[i].manifest_cid)
+        assert(verify_manifest_cid(decoded.manifests[i]))
+        assert(decoded.manifests[i].tracks.len() == 2)
+        assert(decoded.manifests[i].tracks[0].lufs_tenths == -140)
+        assert(decoded.manifests[i].tracks[1].lufs_tenths == -140)
+    }
+}

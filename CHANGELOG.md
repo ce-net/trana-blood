@@ -2,6 +2,42 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.4.0] - 2026-12-29
+### Added & Upgraded
+- **Live `Qwen4-35B-A3B` Educational AI Tutor Through Our `ce-net` API (`src/ai_tutor.blood`, `src/ai_tutor_tests.blood`, `src/server.blood`):**
+  - Routed strictly server-side through our `ce-net` `llm-gateway` (`http://127.0.0.1:19777/v1/chat/completions`, `model: "ce-net/qwen4-35b-a3b"`, `"reasoning": {"effort": "none"}`, scoped `trana-tutor` lane token at `chmod 600 ~/.config/trana-blood/llm-gateway.token`, honoring daily spend cap & credit floor) with automatic fallback to local `qwen3.5-4b` (`127.0.0.1:8081`) and deep offline Pure-Blood Socratic STEM lessons.
+  - Executes strictly OUTSIDE the `ServerBox` mutex (zero head-of-line blocking). Supports both `POST` and public iPad `GET` on `/api/public/tutor/chat` & `/api/public/tutor/speak` (seamless behind `ce-gate` on `https://app.trana.app/` AND private `ce://trana`).
+  - Synthesizes cached BLAKE3-addressed offline neural Swedish & English voice replies (`piper` `sv_SE-nst-medium.onnx` / `en_US-lessac-medium.onnx`, `-14 LUFS` AAC) served lock-free with iPad Safari `Range: bytes=0-1` (`206 Partial Content`) at `/api/public/tutor/audio/<file>`.
+- **Real Physics & Chemistry Educational Labs — Zero Brainrot (`web/science_labs.js`, `web/science_labs.css`, `src/content_engine.blood`):**
+  - `atom-chemistry-lab` (default featured lab): Real Periodic Table (H–Ar), Bohr electron shells (`2,8,8`), ionic (`Na⁺Cl⁻`) & covalent (`H₂O`, `CO₂`, `CH₄`) bonding, and stoichiometry balancer (`2H₂ + O₂ → 2H₂O`, `ΔH = -572 kJ`).
+  - `newton-energy-lab`: Live Free-Body vectors (`Fg`, `FN`, `Ff`, `Fnet = ma`), Earth/Moon/Mars gravity, and Conservation of Energy bars (`Ep = mgh`, `Ek = ½mv²`, thermal loss).
+  - `circuit-ohm-lab`: Series/Parallel DC circuits, `Req`, `I = V/Req`, `P = VI`, blowable `0.5 A` fuse, and `9 V → 20 mA` LED (`350 Ω`) calculation challenge.
+  - `acid-base-optics-lab`: Exact `Kw = 10⁻¹⁴` `HCl + NaOH` pH titration + Snell's Law laser optics (`n1 sin θ1 = n2 sin θ2`, critical angle & TIR).
+- **4 Additional 60-FPS Playable Builder Labs + Bilingual `🇸🇪 SV / 🇬🇧 EN` Engine + Shareable Remix Seeds (`web/feed_labs_v2.js`, `web/feed_labs_v2.css`, `web/i18n_sv.js`):**
+  - Added `tnt-voxel-arena`, `fpv-drone-race`, `game-maker-studio` (`TRANA-LVL1-...` seeds), `synth-beat-lab` (`TRANA-BEAT1-...` seeds) -> **14 total labs**, 219 bilingual SV/EN UI keys, and topbar `🇸🇪 SV | 🇬🇧 EN` switcher.
+- **Pure-Blood Multi-Language Dubbing Engine (`src/dubbing.blood`, `src/dubbing_tests.blood`) + Bilingual 3D Science Cinema (`cinema/07..18`):**
+  - `GET /api/public/dubs?media_id=...&lang=sv`, fail-closed `POST /api/dubs/register` (`Right.MediaPublish` + `-14 LUFS` bounds), `.vtt` (`text/vtt`) & `.webmanifest` MIME types, and `trana-video-stage/site/cinema` priority resolution.
+  - Added 6 brand-new bilingual (`🇸🇪 SV` + `🇬🇧 EN`) interactive 3D Cinema episodes (`17` Real Chemistry `184.8s`, `18` Real Physics `196.8s`, `13` Structural Voxel Physics, `14` Self-Landing Rocket Kinematics, `15` Unit Economics Micro-Factory, `16` Neural Nets & Backpropagation) plus Swedish neural dubs on `07`–`09` (`10`–`12` queued via `cf-dub-engine`), with `Range: bytes=0-1` (`206 Partial Content`) verified live.
+  - Integrated the full video creation & multi-language dubbing pipeline into **`ce://content-factory` `v0.3.0`** (`~/dev/content-factory-cell`: `src/video_pipeline.blood`, `bin/cf-dub-engine`, `bin/cf-video-pipeline`, `/api/pipeline/spec`, `/api/pipeline/videos`).
+- **iPad & All-Devices Universal PWA Engine (`web/ipad_tutor.js`, `web/ipad_tutor.css`, `web/manifest.webmanifest`):**
+  - Full iPad Safari WebKit hardening (`viewport-fit=cover`, `100dvh`, `env(safe-area-inset-*)`, `touch-action: manipulation`, `>=44px` Apple HIG targets, `16px` zero-zoom inputs, first-tap `AudioContext.resume()`, Add-to-Home-Screen PWA manifest, voice mic input + neural Swedish read-aloud).
+- **Zero-Loss `v2.3.0 -> v2.4.0` Migration (`TranaNodeStateV23`):** Preserves all live accounts, rooms, 75+ messages, grants, and `org_groups`.
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood test --engine vm`: **`59/59 passed, 0 failed, 0 skipped, 0 refused`** (includes 6 `dubbing_tests.blood` + 6 `ai_tutor_tests.blood` + all 47 prior tests).
+- JS validation: `node --check` passed on all 6 modules (`i18n_sv.js`, `feed_labs.js`, `feed_labs_v2.js`, `science_labs.js`, `ipad_tutor.js`, `app.js`).
+- Native binary SHA-256 (`bin/trana-blood-core.v2.4.0`, Linux x86_64 built with `blood 0.0.26`, deployed identically on `debian` & `leif-desk`): `ae915dd18e98ac709c01b11d5cebbd97587e861bebb1cecb30ebde0f12ad56cd`
+- Live rollback drill on `debian`: `v2.4.0` (75 msgs) -> `v2.3.0.bak` (75 msgs) -> `v2.4.0` (75/82 msgs, `active`).
+- Live public iPad `https://app.trana.app/api/public/tutor/chat` -> `200 OK`, `engine_used: "qwen4-35b-a3b"` in Swedish Chemistry (`oktettregeln`, `H₂O`, interactive quiz, matched `atom-chemistry-lab`) + offline `piper` Swedish `-14 LUFS` speech synthesis + iPad `Range: bytes=0-1` `206 Partial Content` verified live.
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.3.0.bak` (`6db22ae47f335b222fa18bdb481caa9285a42293ade8e18b9f84d3cfa3b9c9a8`, preserved on both `debian` and `leif-desk`)
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.3.0.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.3.0] - 2026-12-29
 ### Added & Upgraded
 - **Pure-Blood Distributed Content & Curiosity Engine (`src/content_engine.blood`, `src/content_engine_tests.blood`):**

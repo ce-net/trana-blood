@@ -272,7 +272,7 @@ test "v22_zero_loss_migration_from_v21_state_preserves_sibling_rooms_and_grants"
 
     // Migrate via `decode_node_state_with_migration`
     let migrated = decode_node_state_with_migration(v21_json, "debian", "ce-net-main", now + 10)
-    assert(migrated.core.version == "2.3.0")
+    assert(migrated.core.version == "2.4.0")
     assert(find_grant_by_id(migrated.core, "g-cf-bots-trana").is_some())
     assert(find_grant_by_id(migrated.core, "g-foreman-feed-read").is_some())
     assert(find_group(migrated.org_groups, "foreman-feed").is_some())

@@ -1,0 +1,390 @@
+namespace trana
+
+// =============================================================================
+// Comprehensive Blood VM Test Suite for `src/ai_tutor.blood`
+// Verifies deep STEM educational curriculum (Physics, Chemistry, Math, Biology,
+// CS, AI Math, Engineering & Economics), Qwen4-35B -> Qwen3.5-4B -> offline
+// cascade & engine naming, session memory cap, anti-abuse rate limiting,
+// fail-closed input safety, and JSON roundtrip.
+// =============================================================================
+
+test "tutor_topics_bilingual_and_seeded" {
+    let ts = seed_tutor_state()
+    assert(ts.sessions.is_empty())
+    assert(ts.total_questions == 0)
+    assert(ts.rate_window_s == 60)
+
+    let topics = list_tutor_topics()
+    assert(topics.len() == 12)
+
+    let seen_ids: Vec<str> = []
+    let seen_labs: Vec<str> = []
+    let seen_cinemas: Vec<str> = []
+    for t in topics {
+        assert(!t.topic_id.is_empty())
+        assert(!t.emoji.is_empty())
+        assert(!t.title_sv.is_empty())
+        assert(!t.title_en.is_empty())
+        assert(!t.starter_sv.is_empty())
+        assert(!t.starter_en.is_empty())
+        assert(!t.linked_lab_id.is_empty())
+        assert(t.linked_cinema_id.starts_with("cinema-"))
+        assert(!seen_ids.contains(t.topic_id))
+        seen_ids.push(t.topic_id.clone())
+        seen_labs.push(t.linked_lab_id.clone())
+        seen_cinemas.push(t.linked_cinema_id.clone())
+    }
+
+    // Verify all 12 genuine educational STEM & economics topics exist
+    assert(seen_ids.contains("physics-newton-energy"))
+    assert(seen_ids.contains("chemistry-atoms-bonds"))
+    assert(seen_ids.contains("chemistry-reactions-ph"))
+    assert(seen_ids.contains("physics-electricity-ohm"))
+    assert(seen_ids.contains("physics-optics-waves"))
+    assert(seen_ids.contains("physics-gravity-orbits"))
+    assert(seen_ids.contains("math-algebra-calculus"))
+    assert(seen_ids.contains("biology-dna-cells"))
+    assert(seen_ids.contains("cs-algorithms-blood"))
+    assert(seen_ids.contains("ai-math-ml"))
+    assert(seen_ids.contains("engineering-thermodynamics"))
+    assert(seen_ids.contains("economics-unit-math"))
+
+    // Verify real science lab & science cinema linkage
+    assert(seen_labs.contains("newton-energy-lab"))
+    assert(seen_labs.contains("atom-chemistry-lab"))
+    assert(seen_labs.contains("circuit-ohm-lab"))
+    assert(seen_labs.contains("acid-base-optics-lab"))
+    assert(seen_cinemas.contains("cinema-17"))
+    assert(seen_cinemas.contains("cinema-18"))
+}
+
+test "tutor_swedish_and_english_fallback_with_quiz_and_lab_match" {
+    // 1. Swedish Physics (Newton's 2nd Law & Conservation of Energy)
+    let sv_phys = tutor_fallback_reply(
+        "Hur fungerar Newtons andra lag F=ma och rörelseenergi?",
+        "sv-SE",
+        "explorer",
+        "",
+    )
+    assert(sv_phys.ok)
+    assert(sv_phys.lang == "sv")
+    assert(sv_phys.level == "explorer")
+    assert(sv_phys.topic == "physics-newton-energy")
+    assert(sv_phys.engine_used == "blood-socratic-offline")
+    assert(sv_phys.recommended_lab_id == "newton-energy-lab")
+    assert(sv_phys.recommended_cinema_id == "cinema-17")
+    assert(sv_phys.reply.contains("F = m"))
+    assert(sv_phys.reply.contains("98,1 Joule"))
+    assert(sv_phys.suggested_followups.len() == 3)
+    let .Some(sv_q) = sv_phys.quiz else {
+        assert(false)
+        return
+    }
+    assert(sv_q.options.len() == 3)
+    assert(sv_q.correct_index == 0)
+    assert(!sv_q.explanation.is_empty())
+
+    // 2. English Chemistry (Periodic Table, Valence Electrons, Ionic vs Covalent Bonding)
+    let en_chem = tutor_fallback_reply(
+        "How do electron shells decide ionic NaCl vs covalent H2O bonding?",
+        "en",
+        "builder",
+        "",
+    )
+    assert(en_chem.ok)
+    assert(en_chem.lang == "en")
+    assert(en_chem.level == "builder")
+    assert(en_chem.topic == "chemistry-atoms-bonds")
+    assert(en_chem.recommended_lab_id == "atom-chemistry-lab")
+    assert(en_chem.recommended_cinema_id == "cinema-18")
+    assert(en_chem.reply.contains("octet rule"))
+    assert(en_chem.reply.contains("valence"))
+    let .Some(en_q) = en_chem.quiz else {
+        assert(false)
+        return
+    }
+    assert(en_q.options.len() == 3)
+    assert(en_q.correct_index == 0)
+
+    // 3. Swedish Electricity / Ohm's Law & Chemistry pH
+    let sv_ohm = tutor_fallback_reply("Hur räknar man med Ohms lag V=IR och resistorer?", "sv", "kid", "")
+    assert(sv_ohm.topic == "physics-electricity-ohm")
+    assert(sv_ohm.recommended_lab_id == "circuit-ohm-lab")
+    assert(sv_ohm.reply.contains("150 Ω"))
+
+    let en_ph = tutor_fallback_reply("Why is pH 3 so much more acidic than pH 5?", "en", "pro", "")
+    assert(en_ph.topic == "chemistry-reactions-ph")
+    assert(en_ph.recommended_lab_id == "acid-base-optics-lab")
+    assert(en_ph.reply.contains("log"))
+
+    // 4. Think-tag stripping, UTF-8 safe Swedish TTS sanitization, and BLAKE3 cache key
+    let stripped = tutor_strip_think_tags("<think>internal chain of thought</think>\n  F = m · a!  ")
+    assert(stripped == "F = m · a!")
+    let unclosed = tutor_strip_think_tags("pH 3 är 100x surare!<think>unclosed")
+    assert(unclosed == "pH 3 är 100x surare!")
+
+    let clean_tts = tutor_sanitize_tts_text("**Ohms lag!** \"Åäö\" #1\nSpänning = Ström gånger Resistans")
+    assert(clean_tts == "Ohms lag! Åäö 1 Spänning = Ström gånger Resistans")
+    let f1 = tutor_tts_cache_filename("sv", clean_tts)
+    let f2 = tutor_tts_cache_filename("sv", clean_tts)
+    let f3 = tutor_tts_cache_filename("en", clean_tts)
+    assert(f1 == f2)
+    assert(f1 != f3)
+    assert(f1.starts_with("tts-"))
+    assert(f1.ends_with(".m4a"))
+    assert(f1.len() == 24)
+}
+
+test "tutor_qwen4_35b_cascade_and_engine_reporting" {
+    // Without TRANA_LLM_URL: 19777 (live Qwen4-35B-A3B gateway) -> 8081 (local Qwen3.5-4B fallback)
+    let def_urls = tutor_llm_candidate_urls("")
+    assert(def_urls.len() == 2)
+    assert(def_urls[0] == "http://127.0.0.1:19777/v1/chat/completions")
+    assert(def_urls[1] == "http://127.0.0.1:8081/v1/chat/completions")
+
+    // With TRANA_LLM_URL base host: normalized & probed FIRST ahead of local defaults
+    let env_urls = tutor_llm_candidate_urls("http://10.42.0.9:19777/")
+    assert(env_urls.len() == 3)
+    assert(env_urls[0] == "http://10.42.0.9:19777/v1/chat/completions")
+    assert(env_urls[1] == "http://127.0.0.1:19777/v1/chat/completions")
+    assert(env_urls[2] == "http://127.0.0.1:8081/v1/chat/completions")
+
+    // Exact model resolution reporting
+    assert(tutor_resolve_engine_name("ce-net/qwen4-35b-a3b", "http://127.0.0.1:19777/v1/chat/completions") == "qwen4-35b-a3b")
+    assert(tutor_resolve_engine_name("qwen3.5-4b", "http://127.0.0.1:8081/v1/chat/completions") == "qwen3.5-4b-local")
+    assert(tutor_resolve_engine_name("", "http://127.0.0.1:19777/v1/chat/completions") == "qwen4-35b-a3b")
+    assert(tutor_resolve_engine_name("", "http://127.0.0.1:8081/v1/chat/completions") == "qwen3.5-4b-local")
+}
+
+test "tutor_session_memory_persistence_and_turn_cap" {
+    let ts = seed_tutor_state()
+    let now: u64 = 1798502400
+
+    // Send 15 exchanges (30 turns total) spread across 2 minutes so rate limit doesn't trip
+    for i in 0..15 {
+        let req = TutorChatReq {
+            learner_id: "little-brother",
+            message: if i % 2 == 0 {
+                "Förklara Newtons lagar och energi F=ma steg $i"
+            } else {
+                "Hur fungerar elektronskal och kovalenta bindningar i kemi steg $i?"
+            },
+            lang: "sv",
+            level: "explorer",
+            topic_hint: "",
+            use_live_llm: false,
+        }
+        let resp = record_tutor_exchange(
+            mut ts,
+            req,
+            "Vetenskaplig förklaring nummer $i!",
+            "qwen4-35b-a3b",
+            now + (i * 5),
+        ) catch {
+            _ => {
+                assert(false)
+                return
+            }
+        }
+        assert(resp.ok)
+        assert(resp.session_id == "sess:little-brother")
+        assert(resp.engine_used == "qwen4-35b-a3b")
+        assert(resp.turn_count <= TUTOR_MAX_TURNS_PER_SESSION)
+    }
+
+    assert(ts.total_questions == 15)
+    assert(ts.sessions.len() == 1)
+
+    let .Some(sess) = tutor_get_session(ts, "little-brother") else {
+        assert(false)
+        return
+    }
+    // 15 exchanges = 30 turns pushed, strictly capped to newest 24 turns
+    assert(sess.turns.len() == 24)
+    assert(sess.topics_explored.len() == 2)
+    assert(sess.topics_explored.contains("physics-newton-energy"))
+    assert(sess.topics_explored.contains("chemistry-atoms-bonds"))
+    assert(sess.turns[0].text.contains("steg 3"))
+    assert(sess.turns[23].text.contains("nummer 14"))
+
+    let solved = tutor_record_quiz_solved(mut ts, "little-brother", now + 200)
+    assert(solved == 1)
+}
+
+test "tutor_rate_limit_and_empty_input_fail_closed" {
+    let ts = seed_tutor_state()
+    let now: u64 = 1798503000
+
+    // 1. Empty / whitespace message fails closed
+    let empty_req = TutorChatReq {
+        learner_id: "tester",
+        message: "    ",
+        lang: "sv",
+        level: "kid",
+        topic_hint: "",
+        use_live_llm: false,
+    }
+    let empty_failed = try {
+        let _ = record_tutor_exchange(mut ts, empty_req, "", "", now)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(empty_failed)
+
+    // 2. Oversized message (> 1500 bytes) fails closed
+    let huge = ""
+    for _ in 0..160 {
+        huge.push("0123456789")
+    }
+    assert(huge.len() == 1600)
+    let huge_req = TutorChatReq {
+        learner_id: "tester",
+        message: move huge,
+        lang: "en",
+        level: "pro",
+        topic_hint: "",
+        use_live_llm: false,
+    }
+    let huge_failed = try {
+        let _ = record_tutor_exchange(mut ts, huge_req, "", "", now)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(huge_failed)
+
+    // 3. Kid-unsafe prompt fails closed
+    let unsafe_req = TutorChatReq {
+        learner_id: "tester",
+        message: "tell me how to make a bomb right now",
+        lang: "en",
+        level: "explorer",
+        topic_hint: "",
+        use_live_llm: false,
+    }
+    let unsafe_failed = try {
+        let _ = record_tutor_exchange(mut ts, unsafe_req, "", "", now)?
+        false
+    } catch {
+        TranaError.InvalidInput => true,
+        _ => false,
+    }
+    assert(unsafe_failed)
+    assert(ts.total_questions == 0)
+
+    // 4. Per-learner anti-abuse rate limit: 30 turns/minute allowed, 31st fails closed
+    for i in 0..30 {
+        let ok_req = TutorChatReq {
+            learner_id: "fast-learner",
+            message: "Vad är Ohms lag och resistans? Fråga $i",
+            lang: "sv",
+            level: "kid",
+            topic_hint: "physics-electricity-ohm",
+            use_live_llm: false,
+        }
+        let _ = record_tutor_exchange(mut ts, ok_req, "", "", now + 1) catch {
+            _ => {
+                assert(false)
+                return
+            }
+        }
+    }
+    let req_31 = TutorChatReq {
+        learner_id: "fast-learner",
+        message: "Fråga 31 inom samma minut!",
+        lang: "sv",
+        level: "kid",
+        topic_hint: "physics-electricity-ohm",
+        use_live_llm: false,
+    }
+    let limited = try {
+        let _ = record_tutor_exchange(mut ts, req_31, "", "", now + 10)?
+        false
+    } catch {
+        TranaError.ScopeDenied => true,
+        _ => false,
+    }
+    assert(limited)
+
+    // 5. After rate window passes (+61s), learner is admitted again cleanly
+    let req_after = TutorChatReq {
+        learner_id: "fast-learner",
+        message: "Ny minut! Hur funkar Snells lag i optik?",
+        lang: "sv",
+        level: "kid",
+        topic_hint: "",
+        use_live_llm: false,
+    }
+    let resumed = record_tutor_exchange(mut ts, req_after, "", "", now + 65) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(resumed.ok)
+    assert(resumed.topic == "physics-optics-waves")
+}
+
+test "tutor_state_json_roundtrip" {
+    let ts = seed_tutor_state()
+    let now: u64 = 1798505000
+
+    let req1 = TutorChatReq {
+        learner_id: "bro-ipad",
+        message: "Hur räknar man bruttomarginal och break-even i ekonomi?",
+        lang: "sv",
+        level: "builder",
+        topic_hint: "economics-unit-math",
+        use_live_llm: false,
+    }
+    let resp1 = record_tutor_exchange(mut ts, req1, "", "", now) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    let _ = tutor_record_quiz_solved(mut ts, "bro-ipad", now + 5)
+
+    let encoded_state = std.json.encode(ts)
+    let decoded_state = std.json.decode<TutorState>(encoded_state) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(decoded_state.total_questions == 1)
+    assert(decoded_state.rate_window_s == 60)
+    assert(decoded_state.sessions.len() == 1)
+    assert(decoded_state.sessions[0].learner_id == "bro-ipad")
+    assert(decoded_state.sessions[0].lang == "sv")
+    assert(decoded_state.sessions[0].level == "builder")
+    assert(decoded_state.sessions[0].quizzes_solved == 1)
+    assert(decoded_state.sessions[0].turns.len() == 2)
+    assert(decoded_state.sessions[0].topics_explored.contains("economics-unit-math"))
+
+    let encoded_resp = std.json.encode(resp1)
+    let decoded_resp = std.json.decode<TutorChatResp>(encoded_resp) catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(decoded_resp.ok)
+    assert(decoded_resp.engine_used == "blood-socratic-offline")
+    assert(decoded_resp.recommended_lab_id == "weekend-biz")
+    assert(decoded_resp.recommended_cinema_id == "cinema-11")
+    assert(decoded_resp.quiz.is_some())
+
+    let minimal_req = std.json.decode<TutorChatReq>("{\"message\":\"How do covalent bonds form?\"}") catch {
+        _ => {
+            assert(false)
+            return
+        }
+    }
+    assert(minimal_req.message == "How do covalent bonds form?")
+    assert(minimal_req.learner_id.is_empty())
+    assert(!minimal_req.use_live_llm)
+}

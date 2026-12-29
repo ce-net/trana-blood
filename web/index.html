@@ -1,11 +1,19 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="sv" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>trana · ce://trana · play, watch, learn &amp; build</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trana">
+<meta name="theme-color" content="#070807">
+<title>trana · ce://trana · Physics, Chemistry, 3D Cinema &amp; Qwen4-35B Tutor</title>
+<link rel="manifest" href="./assets/manifest.webmanifest">
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./assets/feed_labs.css">
+<link rel="stylesheet" href="./assets/feed_labs_v2.css">
+<link rel="stylesheet" href="./assets/science_labs.css">
+<link rel="stylesheet" href="./assets/ipad_tutor.css">
 </head>
 <body>
 <header class="topbar">
@@ -13,18 +21,23 @@
     <span class="dot-live" title="Blood 0.0.23 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.23 · v2.3</span>
-    <span class="pill pill-green mono">100% open source</span>
+    <span class="pill pill-amber mono">blood 0.0.23 · v2.4</span>
+    <span class="pill pill-green mono">SV + EN · Qwen4-35B</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
-    <button class="nav-btn active" data-tab="discover">For You</button>
-    <button class="nav-btn" data-tab="shorts">Shorts &amp; Labs</button>
-    <button class="nav-btn" data-tab="watch">3D Cinema &amp; Live</button>
-    <button class="nav-btn" data-tab="learn">Learn &amp; Kindly</button>
-    <button class="nav-btn" data-tab="chat">Chat &amp; Gov</button>
-    <button class="nav-btn" data-tab="networks">Networks</button>
+    <button class="nav-btn active" data-tab="discover" data-i18n="nav.discover">For You</button>
+    <button class="nav-btn" data-tab="shorts" data-i18n="nav.shorts">Shorts &amp; Labs</button>
+    <button class="nav-btn" data-tab="watch" data-i18n="nav.watch">3D Cinema &amp; Live</button>
+    <button class="nav-btn" data-tab="learn" data-i18n="nav.learn">Learn &amp; Kindly</button>
+    <button class="nav-btn" data-tab="chat" data-i18n="nav.chat">Chat &amp; Gov</button>
+    <button class="nav-btn" data-tab="networks" data-i18n="nav.networks">Networks</button>
   </nav>
   <div class="top-actions">
+    <div id="topbar-lang-slot" class="trana-lang-bar" role="group" aria-label="Language">
+      <button type="button" class="btn btn-ghost btn-sm mono" data-lang-pick="sv">🇸🇪 SV</button>
+      <button type="button" class="btn btn-ghost btn-sm mono" data-lang-pick="en">🇬🇧 EN</button>
+    </div>
+    <button id="btn-open-ai-tutor" class="btn btn-live btn-sm" type="button">🤖 Prata med AI</button>
     <button id="btn-theme" class="btn btn-ghost mono" title="Toggle light/dark">Theme</button>
     <button id="btn-account" class="btn btn-amber">Create Account (5s)</button>
   </div>
@@ -53,36 +66,44 @@
       </div>
       <div class="btn-row">
         <button id="btn-sfx-toggle" class="btn btn-ghost btn-sm mono" type="button">🔊 SFX On</button>
-        <button class="btn btn-amber btn-sm" type="button" data-jump-tab="learn">🤖 Ask Kindly</button>
+        <button id="btn-hud-ask-ai" class="btn btn-amber btn-sm" type="button">🤖 Fråga Kindly (Qwen4-35B)</button>
       </div>
     </div>
 
     <div id="quest-strip" class="chip-row mt-sm"></div>
 
-    <!-- INSTANT 60 FPS PLAYABLE SANDBOX STAGE (ZERO LOGIN FRICTION) -->
+    <!-- REAL PHYSICS, CHEMISTRY & ENGINEERING 60-FPS INTERACTIVE LAB STAGE (ZERO BRAINROT) -->
     <div class="panel mt-sm" id="featured-lab-panel">
       <div class="section-head" style="margin-bottom:10px">
         <div>
-          <div class="eyebrow mono">PLAY RIGHT NOW · 60 FPS INTERACTIVE MINI-LABS (BETTER THAN PASSIVE VIDEOS)</div>
-          <h2 id="featured-lab-heading">Smash a 3D Voxel Tower &amp; Master Real Physics, Rockets, Robots, AI &amp; Business</h2>
+          <div class="eyebrow mono" data-i18n="discover.lab_eyebrow">REAL PHYSICS, CHEMISTRY &amp; ENGINEERING LABS · 60 FPS · iPAD &amp; DESKTOP (ZERO BRAINROT)</div>
+          <h2 id="featured-lab-heading">Real Chemistry: Build Atoms, Electron Shells &amp; Balance H₂O / NaCl</h2>
         </div>
         <div class="chip-row" id="lab-switcher">
-          <button class="chip active" type="button" data-lab-pick="voxel-physics">🧱 Voxel Physics</button>
-          <button class="chip" type="button" data-lab-pick="rocket-orbit">🚀 Rocket Orbit</button>
+          <button class="chip active" type="button" data-lab-pick="atom-chemistry-lab">⚗️ Kemi: Atomer</button>
+          <button class="chip" type="button" data-lab-pick="newton-energy-lab">⚖️ Fysik: Newton</button>
+          <button class="chip" type="button" data-lab-pick="circuit-ohm-lab">⚡ Ellära: Ohms Lag</button>
+          <button class="chip" type="button" data-lab-pick="acid-base-optics-lab">🧪 pH &amp; Optik</button>
+          <button class="chip" type="button" data-lab-pick="rocket-orbit">🚀 Raketbana</button>
           <button class="chip" type="button" data-lab-pick="robot-pwm">🤖 Robot PWM</button>
-          <button class="chip" type="button" data-lab-pick="weekend-biz">💰 $500 Business</button>
-          <button class="chip" type="button" data-lab-pick="ai-gradient">🧠 AI Brain</button>
-          <button class="chip" type="button" data-lab-pick="planet-gravity">🪐 8 Planets</button>
+          <button class="chip" type="button" data-lab-pick="ai-gradient">🧠 AI-Hjärna</button>
+          <button class="chip" type="button" data-lab-pick="weekend-biz">💼 Företag</button>
+          <button class="chip" type="button" data-lab-pick="voxel-physics">🧱 Voxel-Fysik</button>
+          <button class="chip" type="button" data-lab-pick="tnt-voxel-arena">💥 TNT-Fysik</button>
+          <button class="chip" type="button" data-lab-pick="fpv-drone-race">🛸 FPV-Drönare</button>
+          <button class="chip" type="button" data-lab-pick="game-maker-studio">🎮 Spelskapare</button>
+          <button class="chip" type="button" data-lab-pick="synth-beat-lab">🎹 Musik-Lab</button>
+          <button class="chip" type="button" data-lab-pick="planet-gravity">🪐 8 Planeter</button>
         </div>
       </div>
       <div id="featured-lab-stage"></div>
     </div>
 
-    <!-- ALL 6 INTERACTIVE 3D CINEMA EPISODES (07–12) -->
+    <!-- ALL 12 INTERACTIVE 3D SCIENCE & ENGINEERING CINEMA EPISODES (SV + EN NEURAL DUBS) -->
     <div class="section-head mt">
       <div>
-        <div class="eyebrow mono">ORIGINAL INTERACTIVE 3D CINEMA · SELF-HOSTED ON CE://TRANA</div>
-        <h2>6 Thought-Experiment 3D Films (Tap Any Poster to Launch Theater)</h2>
+        <div class="eyebrow mono">ORIGINAL INTERACTIVE 3D SCIENCE CINEMA · 🇸🇪 SVENSKA + 🇬🇧 ENGLISH DUBS &amp; SUBTITLES</div>
+        <h2 data-i18n="discover.cinema_heading">12 Interactive 3D Films — Real Chemistry, Physics, Space, AI &amp; Engineering</h2>
       </div>
       <button class="btn btn-ghost btn-sm" type="button" data-jump-tab="watch">All Videos &amp; Live →</button>
     </div>
@@ -596,7 +617,11 @@ ce-scale-deploy trana 127.0.0.1:18780</pre>
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<script src="./assets/i18n_sv.js"></script>
 <script src="./assets/feed_labs.js"></script>
+<script src="./assets/feed_labs_v2.js"></script>
+<script src="./assets/science_labs.js"></script>
+<script src="./assets/ipad_tutor.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

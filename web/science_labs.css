@@ -1,0 +1,528 @@
+/* ==========================================================================
+   Trana Real Science Labs (Physics & Chemistry) — science_labs.css
+   Twinton Observatory Design System · Dark & Light Compatible · iPad-First
+   Zero dependencies · All touch controls >= 44px · touch-action: manipulation
+   ========================================================================== */
+
+:root {
+  --slab-bg: #080b0e;
+  --slab-panel: #10151c;
+  --slab-card: #151c26;
+  --slab-border: #273342;
+  --slab-ink: #eef2f6;
+  --slab-muted: #98a6b8;
+  --slab-cyan: #38bdf8;
+  --slab-cyan-soft: rgba(56, 189, 248, 0.16);
+  --slab-emerald: #34d399;
+  --slab-emerald-soft: rgba(52, 211, 153, 0.16);
+  --slab-amber: #f5a524;
+  --slab-amber-soft: rgba(245, 165, 36, 0.16);
+  --slab-coral: #f87171;
+  --slab-coral-soft: rgba(248, 113, 113, 0.16);
+  --slab-violet: #a78bfa;
+  --slab-violet-soft: rgba(167, 139, 250, 0.16);
+}
+
+:root[data-theme="light"] {
+  --slab-bg: #f4f6f8;
+  --slab-panel: #ffffff;
+  --slab-card: #edf1f5;
+  --slab-border: #cdd6e0;
+  --slab-ink: #111827;
+  --slab-muted: #4b5563;
+  --slab-cyan: #0284c7;
+  --slab-cyan-soft: rgba(2, 132, 199, 0.12);
+  --slab-emerald: #059669;
+  --slab-emerald-soft: rgba(5, 150, 105, 0.12);
+  --slab-amber: #d97706;
+  --slab-amber-soft: rgba(217, 119, 6, 0.12);
+  --slab-coral: #dc2626;
+  --slab-coral-soft: rgba(220, 38, 38, 0.12);
+  --slab-violet: #7c3aed;
+  --slab-violet-soft: rgba(124, 58, 237, 0.12);
+}
+
+/* Shell & Stage */
+.tlab-science-shell {
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.08), transparent 48%), var(--surface, var(--slab-panel));
+  touch-action: manipulation;
+}
+
+.tlab-science-shell .tlab-stage {
+  height: clamp(320px, 48vw, 430px);
+  background: #06090e;
+}
+
+.tlab-science-shell .tlab-icon-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 13px;
+  font-size: 13px;
+  touch-action: manipulation;
+}
+
+/* Live Formula & Measurement Strip */
+.slab-formula-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: var(--slab-bg);
+  border-bottom: 1px solid var(--slab-border);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.slab-eq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--slab-card);
+  border: 1px solid var(--slab-border);
+  color: var(--slab-ink);
+  font: 700 12.5px/1.3 var(--mono, monospace);
+}
+
+.slab-eq-chip.cyan {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: var(--slab-cyan-soft);
+  color: var(--slab-cyan);
+}
+
+.slab-eq-chip.emerald {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: var(--slab-emerald-soft);
+  color: var(--slab-emerald);
+}
+
+.slab-eq-chip.amber {
+  border-color: rgba(245, 165, 36, 0.48);
+  background: var(--slab-amber-soft);
+  color: var(--slab-amber);
+}
+
+.slab-eq-chip.coral {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: var(--slab-coral-soft);
+  color: var(--slab-coral);
+}
+
+.slab-eq-chip.violet {
+  border-color: rgba(167, 139, 250, 0.48);
+  background: var(--slab-violet-soft);
+  color: var(--slab-violet);
+}
+
+/* Guided Challenge Checklist Bar */
+.slab-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--well, var(--slab-panel));
+  border-bottom: 1px solid var(--slab-border);
+}
+
+.slab-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--slab-border);
+  background: var(--slab-card);
+  color: var(--slab-muted);
+  font: 700 12px/1.25 var(--sans, system-ui);
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.slab-step-pill.done {
+  border-color: var(--slab-emerald);
+  background: var(--slab-emerald-soft);
+  color: var(--slab-emerald);
+}
+
+.slab-step-pill.active {
+  border-color: var(--slab-amber);
+  background: var(--slab-amber-soft);
+  color: var(--slab-amber);
+}
+
+/* Controls Deck (iPad >= 44px touch targets) */
+.slab-controls-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 14px 15px;
+  background: var(--surface, var(--slab-panel));
+  touch-action: manipulation;
+}
+
+.slab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.slab-row-between {
+  justify-content: space-between;
+}
+
+.slab-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--slab-bg);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-tab-btn,
+.slab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--slab-border);
+  background: var(--slab-card);
+  color: var(--slab-ink);
+  font: 700 13px/1.15 var(--sans, system-ui);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.slab-tab-btn:hover,
+.slab-btn:hover {
+  border-color: var(--slab-cyan);
+}
+
+.slab-tab-btn:active,
+.slab-btn:active {
+  transform: scale(0.96);
+}
+
+.slab-tab-btn.active,
+.slab-btn.active {
+  border-color: var(--slab-cyan);
+  background: var(--slab-cyan-soft);
+  color: var(--slab-cyan);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.22);
+}
+
+.slab-btn.primary {
+  border-color: var(--slab-emerald);
+  background: linear-gradient(135deg, #10b981, #34d399);
+  color: #041b12;
+  font-weight: 800;
+}
+
+.slab-btn.amber {
+  border-color: var(--slab-amber);
+  background: var(--slab-amber-soft);
+  color: var(--slab-amber);
+}
+
+.slab-btn.coral {
+  border-color: var(--slab-coral);
+  background: var(--slab-coral-soft);
+  color: var(--slab-coral);
+}
+
+.slab-btn.violet {
+  border-color: var(--slab-violet);
+  background: var(--slab-violet-soft);
+  color: var(--slab-violet);
+}
+
+.slab-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Particle & Coefficient Steppers */
+.slab-stepper-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.slab-stepper-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--slab-bg);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-stepper-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.slab-stepper-label {
+  font: 700 11.5px/1.2 var(--sans, system-ui);
+  color: var(--slab-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.slab-stepper-val {
+  font: 800 16px/1.1 var(--mono, monospace);
+  color: var(--slab-ink);
+}
+
+.slab-stepper-btns {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.slab-step-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  border: 1px solid var(--slab-border);
+  background: var(--slab-card);
+  color: var(--slab-ink);
+  font: 800 18px/1 var(--mono, monospace);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.slab-step-btn:hover {
+  border-color: var(--slab-cyan);
+}
+
+.slab-step-btn:active {
+  transform: scale(0.94);
+}
+
+/* Periodic Table Quick-Select Strip (H .. Ar) */
+.slab-ptable-strip {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .slab-ptable-strip {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.slab-el-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 4px 2px;
+  border-radius: 7px;
+  border: 1px solid var(--slab-border);
+  background: var(--slab-bg);
+  color: var(--slab-ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.slab-el-chip:hover {
+  border-color: var(--slab-cyan);
+}
+
+.slab-el-chip:active {
+  transform: scale(0.95);
+}
+
+.slab-el-chip.active {
+  border-color: var(--slab-amber);
+  background: var(--slab-amber-soft);
+  color: var(--slab-amber);
+  box-shadow: 0 0 12px rgba(245, 165, 36, 0.28);
+}
+
+.slab-el-z {
+  font: 700 9.5px/1 var(--mono, monospace);
+  color: var(--slab-muted);
+}
+
+.slab-el-sym {
+  font: 800 13.5px/1.15 var(--sans, system-ui);
+}
+
+/* Precision Touch Sliders */
+.slab-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 14px;
+}
+
+.slab-slider-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--slab-bg);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 700 12px/1.2 var(--sans, system-ui);
+  color: var(--slab-muted);
+}
+
+.slab-slider-readout {
+  font: 800 13px/1.2 var(--mono, monospace);
+  color: var(--slab-cyan);
+}
+
+.slab-range {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  accent-color: var(--slab-cyan);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.slab-range::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+}
+
+/* Live Measurement Telemetry Cards */
+.slab-readout-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+}
+
+.slab-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--slab-bg);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-metric-k {
+  font: 700 10.5px/1.2 var(--mono, monospace);
+  color: var(--slab-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.slab-metric-v {
+  font: 800 14.5px/1.2 var(--mono, monospace);
+  color: var(--slab-ink);
+}
+
+.slab-metric-v.ok {
+  color: var(--slab-emerald);
+}
+
+.slab-metric-v.warn {
+  color: var(--slab-amber);
+}
+
+.slab-metric-v.bad {
+  color: var(--slab-coral);
+}
+
+.slab-metric-v.cyan {
+  color: var(--slab-cyan);
+}
+
+/* Equation Balancing Box */
+.slab-eq-balancer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--slab-bg);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-eq-balancer.balanced {
+  border-color: var(--slab-emerald);
+  background: linear-gradient(90deg, rgba(52, 211, 153, 0.12), var(--slab-bg));
+}
+
+.slab-eq-formula {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 800 15px/1.2 var(--mono, monospace);
+  color: var(--slab-ink);
+}
+
+.slab-coef-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--slab-card);
+  border: 1px solid var(--slab-border);
+}
+
+.slab-coef-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  border: 1px solid var(--slab-border);
+  background: var(--slab-bg);
+  color: var(--slab-ink);
+  font: 800 16px/1 var(--mono, monospace);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.slab-coef-num {
+  min-width: 24px;
+  text-align: center;
+  color: var(--slab-amber);
+  font: 800 16px/1 var(--mono, monospace);
+}
+
+.slab-hint {
+  margin: 0;
+  font: 600 12.5px/1.45 var(--sans, system-ui);
+  color: var(--slab-muted);
+}
+
+.slab-hint strong {
+  color: var(--slab-ink);
+}

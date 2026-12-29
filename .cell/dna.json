@@ -1,8 +1,8 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@2.3.0",
+  "id": "cell:trana@2.4.0",
   "name": "trana",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "license": "MIT OR Apache-2.0",
   "open_source": true,
   "forkable": true,
@@ -104,6 +104,11 @@
     { "name": "DiscoverForYou", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/discover" },
     { "name": "RecordEngagement", "capability": "trana:learn.read", "http_method": "POST", "http_path": "/api/feed/engage" },
     { "name": "PublishContentPack", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/feed/packs/publish" },
-    { "name": "IngestContentPack", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/feed/packs/ingest" }
+    { "name": "IngestContentPack", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/feed/packs/ingest" },
+    { "name": "ListDubManifests", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/dubs" },
+    { "name": "RegisterDubTrack", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/dubs/register" },
+    { "name": "ListTutorTopics", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/tutor/topics" },
+    { "name": "ChatTutorQwen4", "capability": "trana:kindly.ask", "http_method": "POST", "http_path": "/api/public/tutor/chat" },
+    { "name": "SpeakTutorNeural", "capability": "trana:media.read", "http_method": "POST", "http_path": "/api/public/tutor/speak" }
   ]
 }

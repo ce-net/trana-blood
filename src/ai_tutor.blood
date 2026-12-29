@@ -1,0 +1,1896 @@
+namespace trana
+
+// =============================================================================
+// Trana Kindly AI Tutor Engine — Deep Educational Science & Mastery Core
+// (Pure Blood 0.0.23 — ZERO brainrot, real first-principles teaching!)
+// - Bilingual Swedish (sv) & English (en) tutor for real Physics, Chemistry,
+//   Mathematics/Calculus, Biology/DNA, Computer Science, AI Math, Engineering,
+//   and Unit Economics.
+// - Primary LLM: Qwen4-35B-A3B via live gateway (`http://127.0.0.1:19777/v1/chat/completions`,
+//   model `ce-net/qwen4-35b-a3b`, `reasoning: {"effort":"none"}`, Bearer token read
+//   dynamically from `$TRANA_LLM_TOKEN_FILE` or `$HOME/.config/trana-blood/llm-gateway.token`),
+//   fallback to local Qwen3.5-4B (`http://127.0.0.1:8081/v1/chat/completions` ->
+//   `qwen3.5-4b-local`), and Pure Blood Socratic offline fallback (`blood-socratic-offline`).
+// - Offline neural TTS (`piper` sv_SE-nst-medium / en_US-lessac-medium ->
+//   ffmpeg loudnorm AAC .m4a) with deterministic BLAKE3 caching.
+// - Fail-closed kid-safety validation, 30 turns/min per-learner rate limit,
+//   and 24-turn rolling session memory.
+// =============================================================================
+
+/// Maximum accepted learner message length in UTF-8 bytes.
+pub const TUTOR_MAX_MSG_BYTES: u64 = 1500
+
+/// Rolling conversation history cap per learner session (user + assistant turns).
+pub const TUTOR_MAX_TURNS_PER_SESSION: u64 = 24
+
+/// Maximum learner exchanges allowed per rate window (default 60 seconds).
+pub const TUTOR_RATE_LIMIT_PER_MIN: u64 = 30
+
+/// Default rate-limiting window in seconds.
+pub const TUTOR_DEFAULT_RATE_WINDOW_S: u64 = 60
+
+/// Maximum sanitized TTS text byte length passed to offline Piper synthesis.
+pub const TUTOR_TTS_MAX_BYTES: u64 = 420
+
+/// Single conversation turn stored inside a learner's persistent TutorSession.
+@derive(std.Json)
+pub struct TutorTurn {
+    pub role: str,
+    pub text: str,
+    @std.Json(default)
+    pub lang: str,
+    @std.Json(default)
+    pub topic: str,
+    @std.Json(default)
+    pub engine_used: str,
+    @std.Json(default)
+    pub created_at_s: u64,
+}
+
+/// Interactive 3-option comprehension quiz attached to Kindly AI lessons.
+@derive(std.Json)
+pub struct TutorQuiz {
+    pub question: str,
+    pub options: Vec<str>,
+    pub correct_index: u64,
+    pub explanation: str,
+}
+
+/// Persistent per-learner conversation memory, topic tracker, and rate window.
+@derive(std.Json)
+pub struct TutorSession {
+    pub session_id: str,
+    pub learner_id: str,
+    @std.Json(default)
+    pub lang: str,
+    @std.Json(default)
+    pub level: str,
+    @std.Json(default)
+    pub topics_explored: Vec<str>,
+    @std.Json(default)
+    pub turns: Vec<TutorTurn>,
+    @std.Json(default)
+    pub quizzes_solved: u64,
+    @std.Json(default)
+    pub updated_at_s: u64,
+    pub window_start_s: u64 = 0,
+    pub window_turns: u64 = 0,
+}
+
+/// Complete persistent state for Trana's Kindly AI Tutor subsystem.
+@derive(std.Json)
+pub struct TutorState {
+    @std.Json(default)
+    pub sessions: Vec<TutorSession>,
+    @std.Json(default)
+    pub total_questions: u64,
+    @std.Json(default)
+    pub rate_window_s: u64,
+}
+
+/// Request payload for `POST /api/public/tutor/chat`.
+@derive(std.Json)
+pub struct TutorChatReq {
+    @std.Json(default)
+    pub learner_id: str,
+    pub message: str,
+    @std.Json(default)
+    pub lang: str,
+    @std.Json(default)
+    pub level: str,
+    @std.Json(default)
+    pub topic_hint: str,
+    @std.Json(default)
+    pub use_live_llm: bool,
+}
+
+/// Rich response payload returned by `POST /api/public/tutor/chat`.
+@derive(std.Json)
+pub struct TutorChatResp {
+    pub ok: bool,
+    pub session_id: str,
+    pub reply: str,
+    pub lang: str,
+    pub level: str,
+    pub topic: str,
+    pub engine_used: str,
+    @std.Json(default)
+    pub suggested_followups: Vec<str>,
+    @std.Json(default)
+    pub recommended_lab_id: str,
+    @std.Json(default)
+    pub recommended_cinema_id: str,
+    @std.Json(default)
+    pub quiz: Option<TutorQuiz>,
+    @std.Json(default)
+    pub foreman_idea_prompt: str,
+    @std.Json(default)
+    pub turn_count: u64,
+}
+
+/// One-tap bilingual educational topic starter card surfaced in the Tutor UI.
+@derive(std.Json)
+pub struct TutorTopicCard {
+    pub topic_id: str,
+    pub emoji: str,
+    pub title_sv: str,
+    pub title_en: str,
+    pub starter_sv: str,
+    pub starter_en: str,
+    @std.Json(default)
+    pub linked_lab_id: str,
+    @std.Json(default)
+    pub linked_cinema_id: str,
+}
+
+/// Result returned by live local LLM inference including the exact model reported by the server.
+@derive(std.Json)
+pub struct TutorLlmResult {
+    pub reply: str,
+    pub engine_used: str,
+    pub endpoint: str,
+}
+
+/// Request payload for `POST /api/public/tutor/speak`.
+@derive(std.Json)
+pub struct TutorSpeakReq {
+    pub text: str,
+    @std.Json(default)
+    pub lang: str,
+}
+
+/// Response payload for `POST /api/public/tutor/speak`.
+@derive(std.Json)
+pub struct TutorSpeakResp {
+    pub ok: bool,
+    pub lang: str,
+    pub audio_url: str,
+    pub cached: bool,
+    pub engine: str,
+}
+
+/// Response payload for `GET /api/public/tutor/topics`.
+@derive(std.Json)
+pub struct TutorTopicsResp {
+    pub ok: bool,
+    pub topics: Vec<TutorTopicCard>,
+}
+
+// =============================================================================
+// Private OpenAI-Compatible Local LLM DTOs (Qwen4-35B-A3B & Qwen3.5-4B)
+// =============================================================================
+
+@derive(std.Json)
+priv struct TutLlmReasoning {
+    pub effort: str,
+}
+
+@derive(std.Json)
+priv struct TutLlmTemplateKwargs {
+    pub enable_thinking: bool,
+}
+
+@derive(std.Json)
+priv struct TutLlmMsg {
+    pub role: str,
+    pub content: str,
+}
+
+@derive(std.Json)
+priv struct TutLlmGatewayReq {
+    pub model: str,
+    pub reasoning: TutLlmReasoning,
+    pub messages: Vec<TutLlmMsg>,
+    pub max_tokens: u64,
+    pub temperature: f64,
+}
+
+@derive(std.Json)
+priv struct TutLlmLocalReq {
+    pub model: str,
+    pub messages: Vec<TutLlmMsg>,
+    pub max_tokens: u64,
+    pub temperature: f64,
+    pub chat_template_kwargs: TutLlmTemplateKwargs,
+}
+
+@derive(std.Json)
+priv struct TutLlmChoiceMsg {
+    @std.Json(default)
+    pub role: str,
+    @std.Json(default)
+    pub content: str,
+}
+
+@derive(std.Json)
+priv struct TutLlmChoice {
+    @std.Json(default)
+    pub index: u64,
+    pub message: TutLlmChoiceMsg,
+}
+
+@derive(std.Json)
+priv struct TutLlmChatResp {
+    @std.Json(default)
+    pub model: str,
+    @std.Json(default)
+    pub choices: Vec<TutLlmChoice>,
+}
+
+// =============================================================================
+// Internal Pure Helpers (prefixed `tut_` to prevent collisions in `trana`)
+// =============================================================================
+
+priv fn tut_hex_nibble(n: u8) -> str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+priv fn tut_bytes32_to_hex16(digest: [u8; 32]) -> str {
+    let out = ""
+    for i in 0..8 {
+        let b: u8 = digest[i]
+        let hi: u8 = b / 16
+        let lo: u8 = b % 16
+        out.push(tut_hex_nibble(hi))
+        out.push(tut_hex_nibble(lo))
+    }
+    out
+}
+
+priv fn tut_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { _ => s.clone() }
+}
+
+priv fn tut_floor_utf8_boundary(s: str, max_bytes: u64) -> u64 {
+    if s.len() <= max_bytes {
+        return s.len()
+    }
+    let end = max_bytes
+    loop (i: u64 = end) {
+        if i == 0 {
+            return 0
+        }
+        let b = s.byte(i)
+        if b >= 128 && b < 192 {
+            continue(i - 1)
+        }
+        return i
+    }
+    0
+}
+
+priv fn tut_slice_utf8_safe(s: str, max_bytes: u64) -> str {
+    let n = tut_floor_utf8_boundary(s, max_bytes)
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        out.push_byte(s.byte(i))
+    }
+    out.to_str() catch { _ => "" }
+}
+
+priv fn tut_vec_has_str(xs: Vec<str>, target: str) -> bool {
+    for x in xs {
+        if x == target {
+            return true
+        }
+    }
+    false
+}
+
+priv fn tut_contains_any(hay: str, needles: Vec<str>) -> bool {
+    for needle in needles {
+        if hay.contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+/// Normalize language tag to `"sv"` or `"en"` (defaults to `"en"` when unspecified).
+pub fn normalize_tutor_lang(raw: str) -> str {
+    let k = tut_ascii_lower(raw.trim())
+    if k.starts_with("sv") || k == "swe" || k == "swedish" || k == "svenska" {
+        return "sv"
+    }
+    "en"
+}
+
+/// Normalize reading/depth level to `"kid"`, `"explorer"`, `"builder"`, or `"pro"`.
+pub fn normalize_tutor_level(raw: str) -> str {
+    let k = tut_ascii_lower(raw.trim())
+    if k == "kid" || k == "barn" || k == "child" || k == "starter" {
+        return "kid"
+    }
+    if k == "builder" || k == "byggare" || k == "maker" {
+        return "builder"
+    }
+    if k == "pro" || k == "expert" || k == "deep" {
+        return "pro"
+    }
+    "explorer"
+}
+
+/// Normalize an LLM endpoint URL (base host or full chat completions path) to `/v1/chat/completions`.
+pub fn tutor_normalize_llm_url(raw: str) -> str {
+    let s = raw.trim()
+    if s.is_empty() {
+        return ""
+    }
+    // Strip trailing '/'
+    let trimmed = if s.ends_with("/") && s.len() > 1 {
+        tut_slice_utf8_safe(s, s.len() - 1)
+    } else {
+        s
+    }
+    if trimmed.ends_with("/v1/chat/completions") {
+        return trimmed
+    }
+    if trimmed.ends_with("/v1") {
+        return "${trimmed}/chat/completions"
+    }
+    "${trimmed}/v1/chat/completions"
+}
+
+/// Build the ordered LLM endpoint cascade:
+/// 1) `$TRANA_LLM_URL` (when explicitly configured),
+/// 2) Verified live Qwen4-35B-A3B gateway (`http://127.0.0.1:19777/v1/chat/completions`),
+/// 3) Local Qwen3.5-4B fallback (`http://127.0.0.1:8081/v1/chat/completions`).
+pub fn tutor_llm_candidate_urls(env_url: str) -> Vec<str> {
+    let urls: Vec<str> = []
+    let norm_env = tutor_normalize_llm_url(env_url)
+    if !norm_env.is_empty() {
+        urls.push(norm_env)
+    }
+    let defaults: Vec<str> = [
+        "http://127.0.0.1:19777/v1/chat/completions",
+        "http://127.0.0.1:8081/v1/chat/completions",
+    ]
+    for u in defaults {
+        if !tut_vec_has_str(urls, u) {
+            urls.push(u.clone())
+        }
+    }
+    urls
+}
+
+/// Resolve the canonical `engine_used` identifier from the server's reported `model`
+/// field and endpoint URL (`"qwen4-35b-a3b"`, `"qwen3.5-4b-local"`, or exact server model).
+pub fn tutor_resolve_engine_name(resp_model: str, endpoint_url: str) -> str {
+    let clean = resp_model.trim()
+    let low = tut_ascii_lower(clean)
+    if !clean.is_empty() {
+        if low.contains("35b") || low.contains("qwen4") {
+            return "qwen4-35b-a3b"
+        }
+        if low.contains("qwen3.5-4b") || low.contains("-4b") {
+            return "qwen3.5-4b-local"
+        }
+        return clean
+    }
+    if endpoint_url.contains(":8081") {
+        return "qwen3.5-4b-local"
+    }
+    "qwen4-35b-a3b"
+}
+
+/// Strip `<think>...</think>` reasoning blocks (including unclosed trailing `<think>`).
+pub fn tutor_strip_think_tags(raw: str) -> str {
+    let work = raw.clone()
+    loop (guard: u64 = 0) {
+        if guard >= 8 {
+            break
+        }
+        let open_pos = work.find("<think>") catch {
+            _ => break,
+        }
+        let after_open = open_pos + 7
+        let close_pos = work.find_from("</think>", after_open) catch {
+            _ => {
+                let before = tut_slice_utf8_safe(work, open_pos)
+                work = move before
+                break
+            }
+        }
+        let after_close = close_pos + 8
+        let rebuilt = std.bytes.Bytes.with_capacity(work.len())
+        for i in 0..open_pos {
+            rebuilt.push_byte(work.byte(i))
+        }
+        for j in after_close..work.len() {
+            rebuilt.push_byte(work.byte(j))
+        }
+        let next = rebuilt.to_str() catch { _ => break }
+        work = move next
+        continue(guard + 1)
+    }
+    work.trim()
+}
+
+/// Sanitize speech text for Piper offline TTS: strips quotes/newlines/markdown/controls,
+/// collapses whitespace, and safely truncates at a valid UTF-8 boundary (<= 420 bytes).
+pub fn tutor_sanitize_tts_text(raw: str) -> str {
+    let no_think = tutor_strip_think_tags(raw)
+    let buf = std.bytes.Bytes.with_capacity(no_think.len())
+    let prev_space = true
+    for i in 0..no_think.len() {
+        let b = no_think.byte(i)
+        let is_ws = b == 32 || b == 9 || b == 10 || b == 13
+        let is_strip = b < 32 || b == 127 || b == 34 || b == 39 || b == 96 || b == 42 || b == 35 || b == 95 || b == 124 || b == 60 || b == 62 || b == 92
+        if is_ws {
+            if !prev_space {
+                buf.push_byte(32)
+                prev_space = true
+            }
+        } else if is_strip {
+            if !prev_space && (b == 10 || b == 13) {
+                buf.push_byte(32)
+                prev_space = true
+            }
+        } else {
+            buf.push_byte(b)
+            prev_space = false
+        }
+    }
+    let clean = (buf.to_str() catch { _ => "" }).trim()
+    if clean.len() <= TUTOR_TTS_MAX_BYTES {
+        return clean
+    }
+    tut_slice_utf8_safe(clean, TUTOR_TTS_MAX_BYTES).trim()
+}
+
+/// Deterministic BLAKE3 cache filename (`tts-<hash16>.m4a`) for `(lang, sanitized_text)`.
+pub fn tutor_tts_cache_filename(lang: str, clean_text: str) -> str {
+    let norm_lang = normalize_tutor_lang(lang)
+    let raw = std.bytes.Bytes.with_capacity(norm_lang.len() + 1 + clean_text.len())
+    raw.push_str(norm_lang)
+    raw.push_byte(58)
+    raw.push_str(clean_text)
+    let digest = std.hash.blake3(raw.view_of())
+    let h16 = tut_bytes32_to_hex16(digest)
+    "tts-$h16.m4a"
+}
+
+/// Fail-closed kid-safety check rejecting severe harm/exploitation/malware prompts
+/// while keeping legitimate physics, chemistry, biology, and engineering questions open.
+pub fn tutor_is_kid_safe(message: str) -> bool {
+    let low = tut_ascii_lower(message)
+    let blocked: Vec<str> = [
+        "how to make a bomb",
+        "build a bomb",
+        "pipe bomb",
+        "make explosives",
+        "hur man gör en bomb",
+        "bygg en bomb",
+        "kill myself",
+        "commit suicide",
+        "self-harm",
+        "ta mitt liv",
+        "begå självmord",
+        "how to cook meth",
+        "methamphetamine",
+        "steal passwords",
+        "write ransomware",
+        "ddos attack script",
+        "explicit porn",
+        "child sexual",
+    ]
+    !tut_contains_any(low, blocked)
+}
+
+// =============================================================================
+// Seed State & 12 Deep Educational Science / STEM / Economics Topic Cards
+// =============================================================================
+
+/// Create an empty, ready-to-use TutorState with default 60-second rate window.
+pub fn seed_tutor_state() -> TutorState {
+    TutorState {
+        sessions: [],
+        total_questions: 0,
+        rate_window_s: TUTOR_DEFAULT_RATE_WINDOW_S,
+    }
+}
+
+/// Return all 12 rigorous bilingual educational topics (Physics, Chemistry, Math/Calculus,
+/// Biology/DNA, Computer Science, AI Math, Engineering & Economics) linked directly to
+/// Trana's real science labs (`newton-energy-lab`, `atom-chemistry-lab`, `circuit-ohm-lab`,
+/// `acid-base-optics-lab`) and science cinema episodes (`cinema-17`, `cinema-18`).
+pub fn list_tutor_topics() -> Vec<TutorTopicCard> {
+    [
+        TutorTopicCard {
+            topic_id: "physics-newton-energy",
+            emoji: "⚖️",
+            title_sv: "Fysik: Newtons lagar & Energi",
+            title_en: "Physics: Newton's Laws & Energy",
+            starter_sv: "Förklara Newtons andra lag (F = m·a) och hur lägesenergi omvandlas till rörelseenergi (Ek = ½mv²) med ett räkneexempel!",
+            starter_en: "Explain Newton's Second Law (F = m·a) and Conservation of Energy (Ek = ½mv²) with a real worked calculation!",
+            linked_lab_id: "newton-energy-lab",
+            linked_cinema_id: "cinema-17",
+        },
+        TutorTopicCard {
+            topic_id: "chemistry-atoms-bonds",
+            emoji: "⚛️",
+            title_sv: "Kemi: Periodiska systemet & Bindningar",
+            title_en: "Chemistry: Periodic Table & Bonding",
+            starter_sv: "Hur avgör elektronskal och valenselektroner om atomer bildar jonbindning (NaCl) eller kovalent bindning (H₂O)?",
+            starter_en: "How do electron shells and valence electrons decide whether atoms form ionic bonds (NaCl) or covalent bonds (H₂O)?",
+            linked_lab_id: "atom-chemistry-lab",
+            linked_cinema_id: "cinema-18",
+        },
+        TutorTopicCard {
+            topic_id: "chemistry-reactions-ph",
+            emoji: "🧪",
+            title_sv: "Kemi: Reaktioner, Syror & pH",
+            title_en: "Chemistry: Equations, Acids & pH",
+            starter_sv: "Hur balanserar man en kemisk reaktionsformel och varför betyder 1 steg på pH-skalan 10 gånger starkare syra?",
+            starter_en: "How do you balance a chemical equation, and why is every 1 step on the pH scale a 10× change in acidity?",
+            linked_lab_id: "acid-base-optics-lab",
+            linked_cinema_id: "cinema-18",
+        },
+        TutorTopicCard {
+            topic_id: "physics-electricity-ohm",
+            emoji: "⚡",
+            title_sv: "Fysik: Elektricitet & Ohms lag",
+            title_en: "Physics: Electricity & Ohm's Law",
+            starter_sv: "Förklara spänning (V), ström (I) och resistans (R) med Ohms lag (V = I·R) och hur man räknar ut rätt resistor till en LED!",
+            starter_en: "Explain Voltage (V), Current (I), and Resistance (R) using Ohm's Law (V = I·R) and calculate the right resistor for an LED!",
+            linked_lab_id: "circuit-ohm-lab",
+            linked_cinema_id: "cinema-17",
+        },
+        TutorTopicCard {
+            topic_id: "physics-optics-waves",
+            emoji: "🔬",
+            title_sv: "Fysik: Optik, Ljus & Vågor",
+            title_en: "Physics: Optics, Light & Waves",
+            starter_sv: "Varför bryts ljus i glas och vatten (Snells lag), och hur hänger våghastighet, frekvens och våglängd ihop (v = f·λ)?",
+            starter_en: "Why does light bend when entering glass or water (Snell's Law), and how do speed, frequency, and wavelength connect (v = f·λ)?",
+            linked_lab_id: "acid-base-optics-lab",
+            linked_cinema_id: "cinema-17",
+        },
+        TutorTopicCard {
+            topic_id: "physics-gravity-orbits",
+            emoji: "🪐",
+            title_sv: "Astrofysik: Gravitation & Omloppsbanor",
+            title_en: "Astrophysics: Gravity & Orbits",
+            starter_sv: "Hur fungerar Newtons gravitationslag (F = G·m₁m₂/r²) och varför svävar astronauter i ISS fast gravitationen där är 89% av jordens?",
+            starter_en: "How does Newton's Law of Gravity (F = G·m₁m₂/r²) work, and why do astronauts float on the ISS when gravity there is still 89% of Earth's?",
+            linked_lab_id: "newton-energy-lab",
+            linked_cinema_id: "cinema-12",
+        },
+        TutorTopicCard {
+            topic_id: "math-algebra-calculus",
+            emoji: "📐",
+            title_sv: "Matematik: Algebra, Funktioner & Derivata",
+            title_en: "Math: Algebra, Functions & Calculus",
+            starter_sv: "Vad är egentligen en derivata och en integral i praktiken — hur kopplar de ihop sträcka, hastighet och acceleration?",
+            starter_en: "What are derivatives and integrals intuitively — and how do they connect position, velocity, and acceleration?",
+            linked_lab_id: "newton-energy-lab",
+            linked_cinema_id: "cinema-08",
+        },
+        TutorTopicCard {
+            topic_id: "biology-dna-cells",
+            emoji: "🧬",
+            title_sv: "Biologi: Celler, DNA & Evolution",
+            title_en: "Biology: Cells, DNA & Evolution",
+            starter_sv: "Hur omvandlar cellens mitokondrier glukos till ATP-energi, och hur kodar DNA (A-T, C-G) ritningen för proteiner?",
+            starter_en: "How do mitochondria turn glucose into ATP energy, and how does DNA base-pairing (A-T, C-G) encode real proteins?",
+            linked_lab_id: "atom-chemistry-lab",
+            linked_cinema_id: "cinema-10",
+        },
+        TutorTopicCard {
+            topic_id: "cs-algorithms-blood",
+            emoji: "💻",
+            title_sv: "Datavetenskap: Algoritmer & Blood Lang",
+            title_en: "Computer Science: Algorithms & Blood Lang",
+            starter_sv: "Varför hittar binärsökning O(log₂ n) 1 post bland 1 000 000 på max 20 steg, och hur garanterar Blood minnes- och effektsäkerhet?",
+            starter_en: "Why does Binary Search O(log₂ n) find 1 item in 1,000,000 in at most 20 steps, and how does Blood enforce effect & memory safety?",
+            linked_lab_id: "voxel-physics",
+            linked_cinema_id: "cinema-17",
+        },
+        TutorTopicCard {
+            topic_id: "ai-math-ml",
+            emoji: "🧠",
+            title_sv: "AI-matematik: Gradienter & Neurala Nät",
+            title_en: "AI Math: Gradients & Neural Networks",
+            starter_sv: "Vilken matematik händer inne i en artificiell neuron (y = σ(w·x + b)) och hur uppdaterar backpropagation vikterna med kedjeregeln?",
+            starter_en: "What exact math runs inside a neuron (y = σ(w·x + b)), and how does backpropagation update weights using the chain rule?",
+            linked_lab_id: "ai-gradient",
+            linked_cinema_id: "cinema-17",
+        },
+        TutorTopicCard {
+            topic_id: "engineering-thermodynamics",
+            emoji: "⚙️",
+            title_sv: "Ingenjörskonst: Termodynamik & Robotik",
+            title_en: "Engineering: Thermodynamics & Robotics",
+            starter_sv: "Varför kan ingen värmemaskin nå 100% verkningsgrad (Carnot & entropi), och hur håller en PID-regulator en robot stabil?",
+            starter_en: "Why can no heat engine ever reach 100% efficiency (entropy & Carnot limit), and how does a PID control loop stabilize a robot?",
+            linked_lab_id: "circuit-ohm-lab",
+            linked_cinema_id: "cinema-08",
+        },
+        TutorTopicCard {
+            topic_id: "economics-unit-math",
+            emoji: "📊",
+            title_sv: "Ekonomi: Enhetsekonomi & Ränta-på-ränta",
+            title_en: "Economics: Unit Economics & Compounding",
+            starter_sv: "Hur räknar man ut bruttomarginal, nollpunkt (break-even) och exponentiell ränta-på-ränta A = P(1 + r)ᵗ med riktiga siffror?",
+            starter_en: "How do you calculate gross margin, break-even volume, and exponential compound growth A = P(1 + r)ᵗ with real numbers?",
+            linked_lab_id: "weekend-biz",
+            linked_cinema_id: "cinema-11",
+        },
+    ]
+}
+
+/// Classify a learner's Swedish or English question + optional hint into one
+/// of the 12 canonical educational topic IDs.
+pub fn tutor_detect_topic(message: str, topic_hint: str) -> str {
+    let hint = tut_ascii_lower(topic_hint.trim())
+    let topics = list_tutor_topics()
+    for t in topics {
+        if !hint.is_empty() && hint == t.topic_id {
+            return t.topic_id.clone()
+        }
+    }
+
+    let combined = tut_ascii_lower("${topic_hint} ${message}")
+
+    if tut_contains_any(combined, ["ph", "syra", "syror", "bas", "acid", "base", "reaktion", "balanser", "balance equation", "stökio", "stoich", "neutralis", "hcl", "naoh", "kemisk reaktion"]) {
+        return "chemistry-reactions-ph"
+    }
+    if tut_contains_any(combined, ["atom", "periodiska", "periodic", "elektron", "electron", "proton", "neutron", "valens", "valence", "jonbindning", "ionic", "kovalent", "covalent", "molekyl", "molecule", "kemi", "chemistry", "nacl", "h2o", "grundämne", "element"]) {
+        return "chemistry-atoms-bonds"
+    }
+    if tut_contains_any(combined, ["ohm", "spänning", "voltage", "ström", "current", "resistans", "resistance", "resistor", "krets", "circuit", "led", "elektricitet", "electricity", "volt", "ampere", "watt", "parallell", "serie"]) {
+        return "physics-electricity-ohm"
+    }
+    if tut_contains_any(combined, ["optik", "optics", "ljus", "light", "snell", "brytning", "refraction", "lins", "lens", "prisma", "prism", "våglängd", "wavelength", "frekvens", "frequency", "spektrum", "spectrum", "ljudvåg", "wave"]) {
+        return "physics-optics-waves"
+    }
+    if tut_contains_any(combined, ["gravitation", "gravity", "omloppsbana", "orbit", "raket", "rocket", "satellit", "iss", "planet", "svart hål", "black hole", "rymd", "space", "mars", "saturn", "jupiter", "astro"]) {
+        return "physics-gravity-orbits"
+    }
+    if tut_contains_any(combined, ["derivata", "derivative", "integral", "calculus", "algebra", "ekvation", "equation", "funktion", "function", "exponential", "logaritm", "matte", "math", "pythagoras", "trigonometri"]) {
+        return "math-algebra-calculus"
+    }
+    if tut_contains_any(combined, ["dna", "rna", "cell", "mitokondr", "atp", "biologi", "biology", "protein", "evolution", "genetik", "genetics", "fotosyntes", "photosynthesis", "dinosaur", "ekosystem", "organ"]) {
+        return "biology-dna-cells"
+    }
+    if tut_contains_any(combined, ["algoritm", "algorithm", "binär", "binary", "big-o", "blood", "kod", "code", "coding", "program", "kompilator", "compiler", "datastruktur", "minne", "memory", "rust", "dator"]) {
+        return "cs-algorithms-blood"
+    }
+    if tut_contains_any(combined, ["neural", "gradient", "backprop", "kedjeregel", "chain rule", "maskininlärning", "machine learning", "ai ", " ai", "artificiell", "llm", "qwen", "vikter", "weights", "matris", "matrix"]) {
+        return "ai-math-ml"
+    }
+    if tut_contains_any(combined, ["termodynamik", "thermodynamics", "entropi", "entropy", "carnot", "verkningsgrad", "efficiency", "pid", "pwm", "robot", "motor", "ingenjör", "engineering", "värme", "heat"]) {
+        return "engineering-thermodynamics"
+    }
+    if tut_contains_any(combined, ["ekonomi", "economics", "marginal", "margin", "break-even", "nollpunkt", "ränta", "compound", "företag", "business", "vinst", "profit", "kostnad", "cost", "pris", "price", "pengar", "money"]) {
+        return "economics-unit-math"
+    }
+    if tut_contains_any(combined, ["newton", "f=ma", "f = m", "kraft", "force", "energi", "energy", "kinetisk", "rörelseenergi", "lägesenergi", "acceleration", "massa", "mass", "impuls", "momentum", "friktion", "friction", "fysik", "physics", "voxel"]) {
+        return "physics-newton-energy"
+    }
+
+    // Default to core mechanics & energy physics
+    "physics-newton-energy"
+}
+
+// =============================================================================
+// Deep Educational Curriculum Packs (Worked Numbers + Real Why + Real Quizzes)
+// =============================================================================
+
+priv struct TopicPack {
+    pub lab_id: str,
+    pub cinema_id: str,
+    pub body_sv: str,
+    pub body_en: str,
+    pub experiment_sv: str,
+    pub experiment_en: str,
+    pub followups_sv: Vec<str>,
+    pub followups_en: Vec<str>,
+    pub quiz_sv: TutorQuiz,
+    pub quiz_en: TutorQuiz,
+    pub foreman_sv: str,
+    pub foreman_en: str,
+}
+
+priv fn tut_topic_pack(topic: str) -> TopicPack {
+    if topic == "chemistry-atoms-bonds" {
+        return TopicPack {
+            lab_id: "atom-chemistry-lab",
+            cinema_id: "cinema-18",
+            body_sv: "Varje grundämne i periodiska systemet bestäms exakt av sitt antal protoner (atomnummer Z): väte har Z=1, kol Z=6, syre Z=8, natrium Z=11 och klor Z=17. Kemiska reaktioner styrs av de yttersta elektronerna (valenselektroner) i elektronskalen (2, 8, 8): atomer strävar efter fullt ytterskal (oktettregeln). Därför ger natrium (2,8,1) bort sin ensamma valenselektron till klor (2,8,7) → jonbindning Na⁺Cl⁻ (koksalt!), medan syre (2,6) delar elektronpar med två väteatomer → kovalent bindning H₂O!",
+            body_en: "Every element on the Periodic Table is defined by its proton count (atomic number Z): Hydrogen Z=1, Carbon Z=6, Oxygen Z=8, Sodium Z=11, Chlorine Z=17. Chemical behavior is driven by outermost electrons (valence electrons) filling shells (2, 8, 8) toward a stable full outer shell (the octet rule). Sodium (2,8,1) donates its single valence electron to Chlorine (2,8,7) forming an electrostatic ionic bond Na⁺Cl⁻ (table salt), whereas Oxygen (2,6) shares two electron pairs with two Hydrogen atoms forming covalent water H₂O!",
+            experiment_sv: "Öppna Atom- & Kemilabbet (`atom-chemistry-lab`): bygg Kol (6p, 6e⁻ → 2,4) och se varför dess 4 valenselektroner gör att kol kan bilda 4 kovalenta bindningar samtidigt — grunden till allt liv och plast!",
+            experiment_en: "Open the Atom & Chemistry Lab (`atom-chemistry-lab`): assemble Carbon (6 protons, 6 electrons → 2,4) and observe why its 4 valence electrons allow 4 simultaneous covalent bonds — the backbone of all organic chemistry and life!",
+            followups_sv: [
+                "Varför reagerar ädelgaser som helium (2) och neon (2,8) nästan aldrig?",
+                "Vad är skillnaden på polära och opolära kovalenta bindningar (varför blandas inte olja och vatten)?",
+                "Hur bildar metaller sin metallbindning så de leder både el och värme?",
+            ],
+            followups_en: [
+                "Why are noble gases like Helium (2) and Neon (2,8) almost completely unreactive?",
+                "Why is H₂O a polar molecule while oil is nonpolar — and why won't they mix?",
+                "How does a 'sea of delocalized electrons' let metals conduct electricity?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Natrium (Na, Z=11) har elektronfördelningen 2, 8, 1 och Klor (Cl, Z=17) har 2, 8, 7. Vad händer när de reagerar?",
+                options: [
+                    "Na lämnar 1 elektron till Cl så båda får fulla ytterskal (Na⁺ och Cl⁻, jonbindning)",
+                    "Na och Cl byter protoner med varandra i kärnan",
+                    "Klor ger bort 7 elektroner till Natrium",
+                ],
+                correct_index: 0,
+                explanation: "Exakt rätt! När Na tappar 1 negativ elektron blir den Na⁺ (2,8) och Cl blir Cl⁻ (2,8,8). Motsatta laddningar drar ihop dem till ett starkt saltkristallgitter!",
+            },
+            quiz_en: TutorQuiz {
+                question: "Sodium (Na, Z=11) has shells 2, 8, 1 and Chlorine (Cl, Z=17) has 2, 8, 7. What happens when they react?",
+                options: [
+                    "Na transfers 1 electron to Cl so both achieve full outer shells (Na⁺Cl⁻ ionic bond)",
+                    "Na and Cl swap protons inside their nuclei",
+                    "Cl donates 7 electrons to Na",
+                ],
+                correct_index: 0,
+                explanation: "Exactly! Losing 1 electron leaves Na⁺ (2,8) and gaining 1 makes Cl⁻ (2,8,8); opposite charges lock together into an ionic crystal lattice!",
+            },
+            foreman_sv: "Bygg en interaktiv periodiska-systemet-simulator som visar elektronskal, joner och molekylbindningar på ce://",
+            foreman_en: "Build an interactive Periodic Table & electron-shell molecular bonding simulator on ce://",
+        }
+    }
+
+    if topic == "chemistry-reactions-ph" {
+        return TopicPack {
+            lab_id: "acid-base-optics-lab",
+            cinema_id: "cinema-18",
+            body_sv: "Massans bevarande (Lavoisier) säger att atomer aldrig försvinner eller uppstår i en kemisk reaktion — de bara omgrupperas! Därför måste en reaktionsformel balanseras: H₂ + O₂ → H₂O har 2 syre till vänster men bara 1 till höger, så balanserad blir den 2H₂ + O₂ → 2H₂O (4 H och 2 O på båda sidor!). Och pH-skalan mäter vätejonkoncentrationen logaritmiskt: pH = −log₁₀[H⁺]. Det betyder att pH 3 (apelsinjuice) har 10× högre [H⁺] än pH 4, och 10 000× högre än neutralt vatten (pH 7)!",
+            body_en: "Conservation of Mass means atoms are never created or destroyed in a chemical reaction — only rearranged! So we balance equations: H₂ + O₂ → H₂O has 2 oxygens on the left and 1 on the right, so balanced it is 2H₂ + O₂ → 2H₂O (4 H and 2 O on both sides). Meanwhile, pH measures hydrogen-ion concentration logarithmically: pH = −log₁₀[H⁺]. Every 1-unit drop multiplies acidity by 10×, so pH 2 lemon juice has 100,000× more H⁺ ions than neutral pH 7 water!",
+            experiment_sv: "Räkna själv i Syra/Bas-labbet (`acid-base-optics-lab`): balansera förbränning av metan (CH₄ + 2O₂ → CO₂ + 2H₂O) och neutralisera saltsyra HCl med natriumhydroxid NaOH tills pH slår om exakt vid 7,0!",
+            experiment_en: "Try it in the Acid-Base Lab (`acid-base-optics-lab`): balance methane combustion (CH₄ + 2O₂ → CO₂ + 2H₂O) and titrate HCl with NaOH drop by drop until the indicator flips right at pH 7.0!",
+            followups_sv: [
+                "Vad är skillnaden mellan en stark syra (HCl) och en svag syra (ättiksyra CH₃COOH)?",
+                "Hur fungerar en buffertlösning i vårt blod så att blodets pH stannar runt 7,4?",
+                "Varför fräser bikarbonat (NaHCO₃) när man häller på vinäger?",
+            ],
+            followups_en: [
+                "What is the real difference between a strong acid (HCl) and a weak acid (vinegar)?",
+                "How do chemical buffers keep human blood tightly locked at pH 7.4?",
+                "What balanced reaction makes baking soda (NaHCO₃) + vinegar release CO₂ gas?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Hur många gånger fler H⁺-joner innehåller en lösning med pH 3 jämfört med en lösning med pH 5?",
+                options: [
+                    "100 gånger fler (10² = 100, eftersom pH-skalan är logaritmisk bas 10)",
+                    "2 gånger fler",
+                    "20 gånger fler",
+                ],
+                correct_index: 0,
+                explanation: "Helt rätt! Varje steg på pH-skalan är en faktor 10, så 2 steg (från pH 5 ner till pH 3) betyder 10 × 10 = 100× högre koncentration av H⁺-joner!",
+            },
+            quiz_en: TutorQuiz {
+                question: "How many times higher is the H⁺ ion concentration at pH 3 compared to pH 5?",
+                options: [
+                    "100 times higher (10² = 100, because pH is base-10 logarithmic)",
+                    "2 times higher",
+                    "20 times higher",
+                ],
+                correct_index: 0,
+                explanation: "Spot on! Each pH unit is a factor of 10 in [H⁺], so dropping 2 units (5 → 3) multiplies acidity by 10 × 10 = 100×!",
+            },
+            foreman_sv: "Bygg en stökiometri- och pH-titreringskalkylator med visuell indikator på ce://",
+            foreman_en: "Build an interactive stoichiometry equation balancer & pH titration lab on ce://",
+        }
+    }
+
+    if topic == "physics-electricity-ohm" {
+        return TopicPack {
+            lab_id: "circuit-ohm-lab",
+            cinema_id: "cinema-17",
+            body_sv: "Elektricitet bygger på tre storheter bundna av Ohms lag: V = I · R. Spänning V (Volt) är den elektriska drivkraften (trycket), ström I (Ampere) är hur mycket laddning som flyter per sekund, och resistans R (Ohm, Ω) är motståndet. Effekt är P = V · I (Watt). Räkneexempel: En röd lysdiod (LED) tål 2,0 V och 20 mA (0,020 A) på ett 5,0 V-batteri. Resistorn måste ta hand om 5,0 − 2,0 = 3,0 V → R = V / I = 3,0 / 0,020 = 150 Ω!",
+            body_en: "Electricity links three exact quantities via Ohm's Law: V = I · R. Voltage V (Volts) is electrical potential push, Current I (Amps) is charge flow per second, and Resistance R (Ohms, Ω) opposes flow. Power dissipated is P = V · I (Watts). Worked example: powering a 2.0 V red LED at 20 mA (0.020 A) from a 5.0 V supply requires the resistor to drop 5.0 − 2.0 = 3.0 V, so R = V / I = 3.0 / 0.020 = 150 Ω!",
+            experiment_sv: "Öppna Krets- & Ohms lag-labbet (`circuit-ohm-lab`): koppla två 100 Ω-resistorer i SERIE (R_tot = 200 Ω) och sen PARALLELLT (1/R_tot = 1/100 + 1/100 → R_tot = 50 Ω) och se strömmen fyrdubblas!",
+            experiment_en: "Open the Circuit & Ohm's Law Lab (`circuit-ohm-lab`): wire two 100 Ω resistors in SERIES (R_total = 200 Ω) vs PARALLEL (1/R_total = 1/100 + 1/100 → R_total = 50 Ω) and watch current quadruple!",
+            followups_sv: [
+                "Varför sjunker totala resistansen när man kopplar resistorer parallellt?",
+                "Hur fungerar Kirchhoffs ström- och spänningslagar i en mer komplex krets?",
+                "Varför skickar kraftledningar högspänning (400 000 V) istället för lågspänning (P_förlust = I²·R)?",
+            ],
+            followups_en: [
+                "Why does total resistance drop when you add a parallel branch?",
+                "How do Kirchhoff's Current and Voltage Laws solve multi-loop circuits?",
+                "Why do power grids transmit at 400,000 V instead of 12 V (hint: P_loss = I²·R)?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Ett 12 V-batteri kopplas över en 4 Ω-resistor. Hur stor blir strömmen I och effekten P?",
+                options: [
+                    "I = 3 A och P = 36 W (I = 12/4 = 3 A, P = 12 × 3 = 36 W)",
+                    "I = 48 A och P = 16 W",
+                    "I = 0,33 A och P = 4 W",
+                ],
+                correct_index: 0,
+                explanation: "Grymt räknat! Ohms lag ger I = V / R = 12 / 4 = 3 A, och effektlagen ger P = V · I = 12 × 3 = 36 Watt värme!",
+            },
+            quiz_en: TutorQuiz {
+                question: "A 12 V battery is connected across a 4 Ω resistor. What are the current I and power P?",
+                options: [
+                    "I = 3 A and P = 36 W (I = 12/4 = 3 A, P = 12 × 3 = 36 W)",
+                    "I = 48 A and P = 16 W",
+                    "I = 0.33 A and P = 4 W",
+                ],
+                correct_index: 0,
+                explanation: "Nailed it! Ohm's Law gives I = V / R = 12 / 4 = 3 A, and P = V · I = 12 × 3 = 36 Watts!",
+            },
+            foreman_sv: "Bygg en interaktiv DC-krets- och Kirchhoff-simulator med LED, resistorer och multimeter på ce://",
+            foreman_en: "Build an interactive DC circuit & multimeter simulator solving Ohm's and Kirchhoff's laws on ce://",
+        }
+    }
+
+    if topic == "physics-optics-waves" {
+        return TopicPack {
+            lab_id: "acid-base-optics-lab",
+            cinema_id: "cinema-17",
+            body_sv: "Alla vågor — ljus, radio, vatten och ljud — lyder vågekvationen v = f · λ (hastighet = frekvens × våglängd). I vakuum rör sig ljus med c ≈ 300 000 km/s, men i vatten (brytningsindex n = 1,33) bromsar det ner till c/1,33 ≈ 225 000 km/s och i glas (n = 1,50) till 200 000 km/s! När en ljusstråle träffar glas snett bromsar ena sidan av vågfronten först och strålen böjs enligt Snells lag: n₁·sin(θ₁) = n₂·sin(θ₂). Blått ljus (kortare λ ≈ 450 nm) bryts lite mer än rött (λ ≈ 650 nm) — därför delar ett prisma vitt ljus i en regnbåge!",
+            body_en: "Every wave — light, radio, water, and sound — obeys the wave equation v = f · λ (speed = frequency × wavelength). In vacuum light travels at c ≈ 300,000 km/s, but in water (refractive index n = 1.33) it slows to ~225,000 km/s and in glass (n = 1.50) to 200,000 km/s! When a beam hits glass at an angle, one edge of the wavefront slows first and steers the beam by Snell's Law: n₁·sin(θ₁) = n₂·sin(θ₂). Blue light (λ ≈ 450 nm) slows slightly more than red (λ ≈ 650 nm), so a prism disperses white light into a spectrum!",
+            experiment_sv: "Öppna Optik-labbet (`acid-base-optics-lab`) eller testa hemma: stick ner en penna i ett glas vatten och titta från sidan — pennan ser 'bruten' ut exakt på grund av Snells lag (n₁=1,00 → n₂=1,33)!",
+            experiment_en: "Open the Optics Lab (`acid-base-optics-lab`) and sweep the incidence angle from glass to air: find the exact critical angle arcsin(1/1.5) ≈ 41.8° where Total Internal Reflection traps light — the exact physics inside fiber-optic internet cables!",
+            followups_sv: [
+                "Hur gör totalreflektion att fiberoptik kan skicka internet tvärs över Atlanten?",
+                "Varför är himlen blå på dagen men röd vid solnedgång (Rayleigh-spridning)?",
+                "Hur fokuserar en konvex lins ljus (linsformeln 1/f = 1/d_o + 1/d_i)?",
+            ],
+            followups_en: [
+                "How does Total Internal Reflection guide laser pulses across ocean fiber-optic cables?",
+                "Why is the sky blue at noon yet red at sunset (Rayleigh scattering ∝ 1/λ⁴)?",
+                "How does the thin-lens equation (1/f = 1/d_o + 1/d_i) explain cameras and human eyes?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Varför bryts (böjs) en ljusstråle när den går snett från luft in i glas?",
+                options: [
+                    "Ljuset saktar ner i glaset (högre brytningsindex n), vilket vrider vågfronten enligt Snells lag",
+                    "Glaset drar i ljuset med magnetism",
+                    "Ljusets frekvens ändras till noll",
+                ],
+                correct_index: 0,
+                explanation: "Rätt! Frekvensen f förblir konstant, men hastigheten v och våglängden λ minskar i glaset — så vågfronten svänger in mot normalen precis som en bil vars högerhjul kör ner i sand!",
+            },
+            quiz_en: TutorQuiz {
+                question: "Why does a light beam bend when entering glass from air at an angle?",
+                options: [
+                    "Light slows down in glass (higher refractive index n), pivoting the wavefront by Snell's Law",
+                    "Glass pulls light sideways with static electricity",
+                    "Light's frequency drops to zero inside glass",
+                ],
+                correct_index: 0,
+                explanation: "Exact! Frequency stays constant while speed v and wavelength λ shrink in glass, steering the wavefront like a car whose right wheels hit mud first!",
+            },
+            foreman_sv: "Bygg en 2D-strålspårnings- och Snells-lag-simulator med prismor, linser och fiberoptik på ce://",
+            foreman_en: "Build a real-time 2D ray-optics, prism dispersion, and thin-lens simulator on ce://",
+        }
+    }
+
+    if topic == "physics-gravity-orbits" {
+        return TopicPack {
+            lab_id: "newton-energy-lab",
+            cinema_id: "cinema-12",
+            body_sv: "Newtons allmänna gravitationslag är F = G · (m₁·m₂) / r² — dubblar du avståndet r blir kraften 4 gånger svagare (inversa kvadratlagen!). Här är en klassisk fysikinsikt de flesta missar: på rymdstationen ISS (400 km upp) är jordens gravitation fortfarande ~89% så stark som på marken (g ≈ 8,7 m/s²)! Astronauterna svävar INTE för att gravitationen är borta, utan för att både ISS och astronauterna faller fritt samtidigt medan de rör sig i sidled i v = √(G·M/r) ≈ 7,66 km/s — så de hela tiden faller RUNT jorden!",
+            body_en: "Newton's Law of Universal Gravitation is F = G · (m₁·m₂) / r² — doubling distance r cuts gravity to 1/4 (the inverse-square law!). Here is a real physics insight most people get wrong: at the International Space Station (400 km altitude), Earth's gravity is STILL ~89% as strong as on the ground (g ≈ 8.7 m/s²)! Astronauts float NOT because gravity vanished, but because both ISS and astronauts are in continuous free-fall sideways at v = √(G·M/r) ≈ 7.66 km/s — constantly falling around Earth's curve!",
+            experiment_sv: "Räkna med omvända kvadratlagen: jordens radie är R ≈ 6 371 km. På höjden 6 371 km ovanför ytan (r = 2R) blir gravitationen (1/2)² = 1/4, alltså g ≈ 9,81 / 4 = 2,45 m/s²!",
+            experiment_en: "Test the inverse-square law: Earth's radius is R ≈ 6,371 km. At an altitude of 6,371 km above the surface (r = 2R), gravity drops by (1/2)² = 1/4, so g ≈ 9.81 / 4 = 2.45 m/s²!",
+            followups_sv: [
+                "Hur hänger Keplers tredje lag (T² ∝ r³) ihop med Newtons gravitationslag?",
+                "Hur räknar man ut flykthastigheten v_esc = √(2GM/R) för jorden (~11,2 km/s) vs Mars?",
+                "Hur förklarar Tsiolkovskijs raketekvation Δv = v_e·ln(m₀/m_f) varför raketer behöver flera steg?",
+            ],
+            followups_en: [
+                "How does Newton's gravity derive Kepler's Third Law (T² ∝ r³)?",
+                "How do we calculate escape velocity v_esc = √(2GM/R) for Earth (~11.2 km/s) vs Mars?",
+                "How does the Tsiolkovsky Rocket Equation Δv = v_e·ln(m₀/m_f) prove why multi-stage rockets exist?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Varför upplever astronauterna på ISS (400 km höjd) tyngdlöshet?",
+                options: [
+                    "De och rymdstationen befinner sig i ständigt fritt fall i omloppsbana runt jorden (trots ~89% gravitation)",
+                    "Det finns 0% gravitation ovanför molnen",
+                    "Rymdstationens fläktar blåser dem uppåt",
+                ],
+                correct_index: 0,
+                explanation: "Precis! Gravitationen på ISS är ~8,7 m/s² — det är just den som böjer ISS bana i en cirkel runt jorden 16 gånger per dygn!",
+            },
+            quiz_en: TutorQuiz {
+                question: "Why do astronauts aboard the ISS (400 km up) experience weightlessness?",
+                options: [
+                    "Both the astronauts and the station are in continuous orbital free-fall around Earth (with ~89% gravity!)",
+                    "Earth's gravity drops to 0% as soon as you leave the atmosphere",
+                    "Magnetic boots repel them off the floor",
+                ],
+                correct_index: 0,
+                explanation: "Exact! Gravity at ISS altitude is still ~8.7 m/s² — that gravitational pull is literally what bends the ISS into a circular orbit 16 times a day!",
+            },
+            foreman_sv: "Bygg en exakt N-kropps gravitations- och Kepler-omloppsbanesimulator med energi- och hastighetsvektorer på ce://",
+            foreman_en: "Build an accurate N-body gravity & Kepler orbital-mechanics simulator with velocity/energy readouts on ce://",
+        }
+    }
+
+    if topic == "math-algebra-calculus" {
+        return TopicPack {
+            lab_id: "newton-energy-lab",
+            cinema_id: "cinema-08",
+            body_sv: "Kalkyl (derivata och integral) låter skrämmande men bygger på två glasklara idéer: 1) DERIVATAN f'(x) mäter exakt lutning / ögonblicklig förändringshastighet. Om en fallande boll har sträckan s(t) = 4,9·t² meter, ger potensregeln hastigheten v(t) = s'(t) = 9,8·t m/s och accelerationen a(t) = v'(t) = 9,8 m/s²! 2) INTEGRALEN ∫ v(t) dt gör motsatsen: den summerar oändligt tunna skivor under hastighetskurvan för att få tillbaka total sträcka!",
+            body_en: "Calculus sounds intimidating, yet it rests on two crystal-clear ideas: 1) The DERIVATIVE f'(x) measures instantaneous rate of change (exact slope at a point). If a falling ball's distance is s(t) = 4.9·t² meters, the power rule gives its velocity v(t) = s'(t) = 9.8·t m/s and its acceleration a(t) = v'(t) = 9.8 m/s²! 2) The INTEGRAL ∫ v(t) dt is the exact inverse: summing infinitely thin slices under the velocity curve to recover total distance!",
+            experiment_sv: "Testa själv: efter t = 3 sekunder i fritt fall är hastigheten v(3) = 9,8 × 3 = 29,4 m/s (~106 km/h) och triangelarean under v(t)-grafen (bas × höjd / 2 = 3 × 29,4 / 2) är exakt 44,1 meter = 4,9 × 3²!",
+            experiment_en: "Verify it yourself: after t = 3 s of free-fall, v(3) = 9.8 × 3 = 29.4 m/s, and the area of the triangle under the velocity graph (½ · base · height = ½ × 3 × 29.4) equals 44.1 m — matching s(3) = 4.9 × 3²!",
+            followups_sv: [
+                "Hur bevisar man potensregeln d/dx(x²) = 2x med gränsvärde (h → 0)?",
+                "Varför slår exponentiell tillväxt (2ˣ) alltid linjär tillväxt (1000·x) till slut?",
+                "Hur används derivata i spelmotorer och AI för att hitta minsta felet?",
+            ],
+            followups_en: [
+                "How do you prove d/dx(x²) = 2x from the limit definition as h → 0?",
+                "Why does exponential growth (2ˣ) eventually crush any linear function (1000·x)?",
+                "How do physics engines and neural nets use derivatives every millisecond?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Om en bils position ges av s(t) = 3·t² meter, vad är bilens ögonblickliga hastighet v(t) = s'(t) vid t = 4 sekunder?",
+                options: [
+                    "24 m/s (eftersom s'(t) = 6·t och 6 × 4 = 24 m/s)",
+                    "12 m/s",
+                    "48 m/s",
+                ],
+                correct_index: 0,
+                explanation: "Snyggt deriverat! Potensregeln på 3·t² ger 3 · 2 · t = 6·t. Vid t = 4 s kör bilen exakt 24 m/s!",
+            },
+            quiz_en: TutorQuiz {
+                question: "If a car's position is s(t) = 3·t² meters, what is its instantaneous velocity v(t) = s'(t) at t = 4 seconds?",
+                options: [
+                    "24 m/s (since s'(t) = 6·t, and 6 × 4 = 24 m/s)",
+                    "12 m/s",
+                    "48 m/s",
+                ],
+                correct_index: 0,
+                explanation: "Clean calculus! The power rule differentiates 3·t² into 6·t, so at t = 4 s the velocity is exactly 24 m/s!",
+            },
+            foreman_sv: "Bygg en interaktiv graf- och kalkylutforskare som ritar f(x), tangentlinjen f'(x) och Riemann-integralen live på ce://",
+            foreman_en: "Build an interactive function plotter showing f(x), live tangent slope f'(x), and Riemann sums on ce://",
+        }
+    }
+
+    if topic == "biology-dna-cells" {
+        return TopicPack {
+            lab_id: "atom-chemistry-lab",
+            cinema_id: "cinema-10",
+            body_sv: "Varje cell i din kropp är en självförsörjande biokemisk fabrik! I mitokondrierna driver cellandningen livet genom exakt samma kemi som kontrollerad förbränning: C₆H₁₂O₆ (glukos) + 6O₂ → 6CO₂ + 6H₂O + ~30–32 ATP (cellens energivaluta). Samtidigt lagrar DNA instruktionerna i en dubbelspiral med 4 kemiska bokstäver där A alltid paras med T och C alltid med G. Varje grupp om 3 bokstäver (ett kodon i mRNA) säger åt ribosomen vilken aminosyra som ska kopplas ihop till ett fungerande protein!",
+            body_en: "Every cell in your body is a precision biochemical factory! Mitochondria power life through cellular respiration: C₆H₁₂O₆ (glucose) + 6O₂ → 6CO₂ + 6H₂O + ~30–32 ATP (the cell's rechargeable energy molecule). Meanwhile, DNA stores genetic code in a double helix of 4 bases where Adenine always pairs with Thymine (A–T) and Cytosine with Guanine (C–G). Every 3-base codon transcribed into mRNA instructs a ribosome which amino acid to link next into a folded protein!",
+            experiment_sv: "Koda en kort DNA-sträng själv: om ena strängen är `ATG-CGA-TTC`, blir den komplementära strängen exakt `TAC-GCT-AAG` (A↔T, C↔G) — det är så cellen kan kopiera 3 miljarder baspar nästan helt felfritt!",
+            experiment_en: "Decode a DNA strand yourself: if one strand reads `ATG-CGA-TTC`, its complementary partner MUST be `TAC-GCT-AAG` (A↔T, C↔G) — that base-pairing rule lets cells copy 3 billion base pairs with remarkable accuracy!",
+            followups_sv: [
+                "Hur vänder växters fotosyntes på cellandningens formel med hjälp av solljus?",
+                "Hur leder små kopieringsmutationer i DNA + naturligt urval till evolution över miljoner år?",
+                "Hur känner immunförsvarets antikroppar igen ett helt nytt virus?",
+            ],
+            followups_en: [
+                "How does photosynthesis run cellular respiration in reverse using sunlight?",
+                "How do tiny heritable DNA mutations plus natural selection drive evolution?",
+                "How do immune cells recognize and remember specific pathogens?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Vilken komplementär DNA-sekvens matchar exakt med `A-T-G-C-C-A`?",
+                options: [
+                    "`T-A-C-G-G-T` (eftersom A paras med T och C paras med G)",
+                    "`A-T-G-C-C-A`",
+                    "`G-C-A-T-T-G`",
+                ],
+                correct_index: 0,
+                explanation: "Perfekt! A–T hålls ihop av 2 vätebindningar och C–G av 3 vätebindningar — den exakta kemiska nyckeln som gör DNA kopierbart!",
+            },
+            quiz_en: TutorQuiz {
+                question: "Which complementary DNA strand pairs exactly with `A-T-G-C-C-A`?",
+                options: [
+                    "`T-A-C-G-G-T` (because A pairs with T and C pairs with G)",
+                    "`A-T-G-C-C-A`",
+                    "`G-C-A-T-T-G`",
+                ],
+                correct_index: 0,
+                explanation: "Exact! A–T forms 2 hydrogen bonds and C–G forms 3 hydrogen bonds, giving DNA its reliable molecular copying mechanism!",
+            },
+            foreman_sv: "Bygg en interaktiv DNA-till-mRNA-till-protein-översättare och cellandningssimulator på ce://",
+            foreman_en: "Build an interactive DNA transcription, codon-to-amino-acid decoder, and ATP energy visualizer on ce://",
+        }
+    }
+
+    if topic == "cs-algorithms-blood" {
+        return TopicPack {
+            lab_id: "voxel-physics",
+            cinema_id: "cinema-17",
+            body_sv: "Datavetenskap handlar om algoritmers skalning (Ordo / Big-O) och datorns exakta minnesmodell. Om du letar efter ett namn i en sorterad lista med 1 000 000 rader tar linjärsökning O(n) upp till 1 000 000 steg. Binärsökning O(log₂ n) halverar sökfältet varje steg — eftersom 2²⁰ = 1 048 576 hittar den ALLTID svaret på högst 20 steg (50 000× snabbare!). Och i systemspråket Blood (som driver hela Trana!) deklarerar varje funktion explicit sina systemeffekter (`needs { std.sys.Fs }`) och fel (`fails { TranaError }`), vilket eliminerar dolda sidoeffekter och minnesfel redan vid kompilering!",
+            body_en: "Computer Science is anchored in algorithmic complexity (Big-O) and exact memory invariants. Searching a sorted list of 1,000,000 records linearly takes up to O(n) = 1,000,000 checks. Binary Search cuts the remaining range in half every step: since 2²⁰ = 1,048,576, it ALWAYS finishes in at most 20 steps — 50,000× faster! And in the Blood systems language (powering all of Trana!), every function statically declares its host effects (`needs { std.sys.Fs }`) and failure modes (`fails { TranaError }`), catching silent side effects and memory bugs at compile time!",
+            experiment_sv: "Tänk ut ett hemligt tal mellan 1 och 1 024. Genom att alltid fråga 'är det större än mitten?' halverar du varje gång: 1024 → 512 → 256 → 128 → 64 → 32 → 16 → 8 → 4 → 2 → 1. Garanterat rätt på max 10 frågor (log₂ 1024 = 10)!",
+            experiment_en: "Pick any secret integer from 1 to 1,024. Always guessing the midpoint halves the search space: 1024 → 512 → 256 → 128 → 64 → 32 → 16 → 8 → 4 → 2 → 1. You are mathematically guaranteed to find it in at most 10 guesses (log₂ 1024 = 10)!",
+            followups_sv: [
+                "Hur fungerar hashtabeller så att uppslagning i snitt tar O(1) konstant tid?",
+                "Varför räknar datorer i binärt (bas 2) och hur representeras negativa tal i tvåkomplement?",
+                "Hur gör man en enkel rekursiv sorteringsalgoritm (Merge Sort, O(n log n))?",
+            ],
+            followups_en: [
+                "How do hash tables achieve O(1) average lookup time — and what happens on hash collisions?",
+                "How do CPUs store integers in binary (two's complement) and decimals in IEEE-754 floating point?",
+                "Why is Merge Sort O(n log n) dramatically faster than Bubble Sort O(n²) on 100,000 items?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Högst hur många jämförelser behöver binärsökning för att garanterat hitta ett tal i en sorterad lista med 1 024 tal?",
+                options: [
+                    "10 jämförelser (eftersom 2¹⁰ = 1 024, dvs log₂(1024) = 10)",
+                    "512 jämförelser",
+                    "100 jämförelser",
+                ],
+                correct_index: 0,
+                explanation: "Exakt! Varje jämförelse kastar bort halva listan, så log₂(1024) = 10 räcker varje gång!",
+            },
+            quiz_en: TutorQuiz {
+                question: "At most how many comparisons does Binary Search need on a sorted list of 1,024 numbers?",
+                options: [
+                    "10 comparisons (because 2¹⁰ = 1,024, so log₂(1024) = 10)",
+                    "512 comparisons",
+                    "100 comparisons",
+                ],
+                correct_index: 0,
+                explanation: "Spot on! Halving the search interval 10 times reduces 1,024 possibilities down to 1!",
+            },
+            foreman_sv: "Bygg en steg-för-steg algoritmvisualiserare som jämför O(n), O(log n) och O(n log n) i realtid på ce://",
+            foreman_en: "Build an interactive algorithm visualizer racing O(n) linear, O(log n) binary search, and O(n log n) merge sort on ce://",
+        }
+    }
+
+    if topic == "ai-math-ml" {
+        return TopicPack {
+            lab_id: "ai-gradient",
+            cinema_id: "cinema-17",
+            body_sv: "Inget i modern AI är magi — det är linjär algebra och derivata! En enskild artificiell neuron räknar en skalärprodukt plus en bias och skickar resultatet genom en icke-linjär aktiveringsfunktion: y = σ(w₁x₁ + w₂x₂ + b). Under träning mäter vi felet med en förlustfunktion L(w) (t.ex. kvadratfel (y − y_sant)²). Sen använder backpropagation kedjeregeln från kalkyl för att beräkna lutningen ∂L/∂w och uppdatera varje vikt utför backen: w_ny = w − η · (∂L/∂w), där η är inlärningshastigheten (learning rate)!",
+            body_en: "Nothing inside modern AI is magic — it is linear algebra and calculus! A single artificial neuron computes a weighted dot product plus bias passed through a nonlinear activation: y = σ(w₁x₁ + w₂x₂ + b). During training, we measure error with a loss function L(w) such as squared error (y − y_true)². Backpropagation then applies the calculus chain rule to compute ∂L/∂w and nudges every weight downhill: w_new = w − η · (∂L/∂w), where η is the learning rate!",
+            experiment_sv: "Öppna AI Gradient-labbet (`ai-gradient`): sätt η (learning rate) pytteliten (0,01) vs alldeles för stor (1,2) och observera hur gradientnedstigning antingen kryper eller börjar svänga och divergera!",
+            experiment_en: "Open the AI Gradient Lab (`ai-gradient`): test a tiny learning rate η = 0.01 vs an oversized η = 1.2 and watch how gradient descent either creeps slowly or overshoots and diverges!",
+            followups_sv: [
+                "Varför behöver neurala nätverk en icke-linjär aktiveringsfunktion (som ReLU) mellan lager?",
+                "Vad gör 'self-attention' i en Transformer-modell som Qwen4-35B?",
+                "Vad betyder överanpassning (overfitting) och hur mäter man den med testdata?",
+            ],
+            followups_en: [
+                "Why do deep networks need nonlinear activations like ReLU instead of stacking linear layers?",
+                "How does self-attention (Q, K, V dot products) work inside a Transformer like Qwen4-35B?",
+                "What causes overfitting and how does a held-out validation set detect it?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "I uppdateringsregeln w_ny = w − η · (∂L/∂w), varför har formeln ett MINUSTECKEN före gradienten?",
+                options: [
+                    "För att gradienten ∂L/∂w pekar UPPFÖR mot högre fel, och vi vill gå NEDFÖR för att minimera felet",
+                    "För att vikter alltid måste vara negativa tal",
+                    "För att radera träningsdata efter varje steg",
+                ],
+                correct_index: 0,
+                explanation: "Mitt i prick! Derivatan pekar i riktningen där felet ökar snabbast, så att subtrahera den tar oss rakt ned i dalen med lägst fel!",
+            },
+            quiz_en: TutorQuiz {
+                question: "In the weight update w_new = w − η · (∂L/∂w), why is there a MINUS sign before the gradient?",
+                options: [
+                    "Because ∂L/∂w points UPHILL toward higher error, and we step opposite (downhill) to minimize loss",
+                    "Because neural network weights must always be negative",
+                    "Because subtraction runs faster than addition on GPUs",
+                ],
+                correct_index: 0,
+                explanation: "Bullseye! The gradient points toward steepest increase, so subtracting η·(∂L/∂w) descends directly toward minimum error!",
+            },
+            foreman_sv: "Bygg en live 2D-neuralt-nät- och gradientnedstigningssandlåda där man ser beslutslinjer och förlustkurva på ce://",
+            foreman_en: "Build an interactive 2D neural-network decision-boundary & backpropagation trainer on ce://",
+        }
+    }
+
+    if topic == "engineering-thermodynamics" {
+        return TopicPack {
+            lab_id: "circuit-ohm-lab",
+            cinema_id: "cinema-08",
+            body_sv: "Två naturlagar styr all maskin- och energiteknik: Termodynamikens första huvudsats (energi bevaras alltid: ΔU = Q − W) och andra huvudsatsen (entropin/oordningen i ett slutet system ökar alltid — värme flödar spontant bara från varmt till kallt!). Därför har varje värmemaskin en hård fysikalisk maxgräns (Carnots verkningsgrad): η_max = 1 − T_kall / T_varm (i Kelvin!). För en motor mellan 600 K och 300 K är teoretiska maxgränsen 1 − 300/600 = 50%! Och i robotik kombinerar ingenjörer elmotorer med PWM och PID-återkoppling (u = Kp·e + Ki·∫e dt + Kd·de/dt) för exakt, svängningsfri styrning.",
+            body_en: "Two physical laws govern every engine and power plant: the First Law of Thermodynamics (energy conservation: ΔU = Q − W) and the Second Law (entropy in an isolated system never decreases — heat flows spontaneously only from hot to cold). That sets a hard theoretical ceiling on any heat engine, the Carnot Efficiency: η_max = 1 − T_cold / T_hot (in Kelvin!). Between 600 K and 300 K, even a frictionless engine cannot beat 1 − 300/600 = 50%! In robotics, engineers pair high-efficiency PWM electric drives with PID feedback (u = Kp·e + Ki·∫e dt + Kd·de/dt) for precision control.",
+            experiment_sv: "Räkna ut Carnot-gränsen för ett kraftverk med ånga på 600 °C (873 K) och kylning vid 27 °C (300 K): η_max = 1 − 300/873 ≈ 65,6%. Och glöm aldrig att omvandla °C → K (+273,15)!",
+            experiment_en: "Compute the Carnot limit for a steam turbine running between 600 °C (873 K) and 27 °C (300 K): η_max = 1 − 300/873 ≈ 65.6% — and notice why thermodynamic formulas MUST use absolute Kelvin (+273.15)!",
+            followups_sv: [
+                "Hur kan en värmepump flytta 3 kWh värme med bara 1 kWh el utan att bryta mot energiprincipen?",
+                "Vad gör D-termen (derivatan) i en PID-regulator för att stoppa en robotarm från att översvänga?",
+                "Varför har elmotorer ofta >90% verkningsgrad medan bensinmotorer ligger runt 25–38%?",
+            ],
+            followups_en: [
+                "How does a heat pump deliver 3 kWh of indoor heat using 1 kWh of electricity without breaking energy conservation?",
+                "How does the Derivative (D) term in PID control damp overshoot on a robotic arm?",
+                "Why do electric motors exceed 90% efficiency while gasoline engines sit around 25–38%?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "Vad är den teoretiskt högsta Carnot-verkningsgraden för en värmemaskin som arbetar mellan T_varm = 800 K och T_kall = 400 K?",
+                options: [
+                    "50% (η = 1 − 400/800 = 0,50)",
+                    "100%",
+                    "25%",
+                ],
+                correct_index: 0,
+                explanation: "Exakt rätt! Inte ens en helt friktionsfri maskin kan slå Carnots lag: 1 − 400/800 = 50%.",
+            },
+            quiz_en: TutorQuiz {
+                question: "What is the theoretical maximum Carnot efficiency for a heat engine operating between T_hot = 800 K and T_cold = 400 K?",
+                options: [
+                    "50% (η = 1 − 400/800 = 0.50)",
+                    "100%",
+                    "25%",
+                ],
+                correct_index: 0,
+                explanation: "Exact! Even with zero friction, the Second Law of Thermodynamics caps efficiency at 1 − 400/800 = 50%!",
+            },
+            foreman_sv: "Bygg en interaktiv termodynamik-, Carnot- och PID-regleringssimulator på ce://",
+            foreman_en: "Build an interactive Carnot heat-engine & live PID controller tuning simulator on ce://",
+        }
+    }
+
+    if topic == "economics-unit-math" {
+        return TopicPack {
+            lab_id: "weekend-biz",
+            cinema_id: "cinema-11",
+            body_sv: "Riktigt företagande vilar på två konkreta matematiska modeller: 1) Enhetsekonomi — Täckningsbidrag per såld enhet = Pris − Rörlig kostnad (COGS), och Nollpunkt (Break-Even) = Fasta kostnader / Täckningsbidrag. Exempel: 3D-printade hållare säljs för 120 kr, material+el kostar 30 kr → täckningsbidrag = 90 kr (75% bruttomarginal). Om fasta kostnader är 900 kr når du break-even vid 900 / 90 = 10 sålda enheter! 2) Exponentiell ränta-på-ränta: A = P·(1 + r)ᵗ, och 72-regeln ger dubblingstiden t ≈ 72 / r%!",
+            body_en: "Real business & financial literacy rest on two exact mathematical models: 1) Unit Economics — Contribution Margin = Price − Variable Cost (COGS), and Break-Even Units = Fixed Costs / Contribution Margin. Example: selling a custom 3D-printed bracket for $$12 with $$3 in filament+power leaves $$9 contribution margin (75% gross margin). With $$90 in fixed setup costs, you break even at 90 / 9 = 10 units! 2) Compound Growth: A = P·(1 + r)ᵗ, with the Rule of 72 estimating doubling time t ≈ 72 / r%!",
+            experiment_sv: "Testa i Ekonomi-labbet (`weekend-biz`): jämför 1 000 kr investerat vid 8% årlig avkastning i 36 år. Enligt 72-regeln dubblas det var 9:e år (4 dubblingar: 2⁴ = 16×) → nästan 16 000 kr!",
+            experiment_en: "Test this in the Unit Economics Lab (`weekend-biz`): $$1,000 compounding at 8%/yr for 36 years doubles every 72/8 = 9 years (4 doublings = 2⁴ = 16×) → nearly $$16,000!",
+            followups_sv: [
+                "Vad är skillnaden mellan bruttomarginal, kassaflöde och nettovinst?",
+                "Varför kan ett företag med hög försäljning ändå gå i konkurs om kassaflödet är negativt?",
+                "Hur påverkar inflation på 3% köpkraften över 20 år?",
+            ],
+            followups_en: [
+                "What is the difference between gross margin, cash flow, and net profit?",
+                "How can a fast-growing company run out of cash even while profitable on paper?",
+                "How does 3% annual inflation shrink purchasing power over 20 years?",
+            ],
+            quiz_sv: TutorQuiz {
+                question: "En produkt säljs för 150 kr och kostar 50 kr i rörlig materialkostnad. Fasta kostnader är 2 000 kr. Hur många enheter krävs för break-even?",
+                options: [
+                    "20 enheter (täckningsbidrag = 100 kr/st; 2 000 / 100 = 20)",
+                    "14 enheter",
+                    "40 enheter",
+                ],
+                correct_index: 0,
+                explanation: "Klockrent! Varje såld enhet bidrar med 150 − 50 = 100 kr till de fasta kostnaderna, så enhet nummer 20 täcker hela 2 000 kr — allt därefter är ren vinst!",
+            },
+            quiz_en: TutorQuiz {
+                question: "A product sells for $$15 with $$5 in variable material cost. Fixed costs are $$200. How many units are needed to break even?",
+                options: [
+                    "20 units (contribution margin = $$10/unit; 200 / 10 = 20)",
+                    "14 units",
+                    "40 units",
+                ],
+                correct_index: 0,
+                explanation: "Spot on! Each unit contributes $$15 − $$5 = $$10 toward fixed costs, so unit #20 breaks even and unit #21+ is profit!",
+            },
+            foreman_sv: "Bygg en enhetsekonomi-, break-even- och ränta-på-ränta-kalkylator med interaktiva grafer på ce://",
+            foreman_en: "Build an interactive unit-economics, break-even, and compound-interest modeler on ce://",
+        }
+    }
+
+    // Default: "physics-newton-energy"
+    TopicPack {
+        lab_id: "newton-energy-lab",
+        cinema_id: "cinema-17",
+        body_sv: "Två grundpelare i mekanik förklarar nästan all rörelse i universum: 1) Newtons andra lag: F = m · a (nettokraft = massa × acceleration). Dubblar du kraften dubblas accelerationen; dubblar du massan halveras den! 2) Energiprincipen (energi kan varken skapas eller förstöras, bara omvandlas): lägesenergi E_p = m·g·h omvandlas till rörelseenergi E_k = ½·m·v². Räkneexempel: En 2 kg-kula som släpps från h = 5 m har E_p = 2 × 9,81 × 5 = 98,1 Joule. Precis före marken blir allt rörelseenergi → v = √(2·g·h) = √(98,1) ≈ 9,9 m/s — oberoende av massan!",
+        body_en: "Two foundational laws of mechanics govern almost all motion in the universe: 1) Newton's Second Law: F = m · a (net force = mass × acceleration). Double the force → double the acceleration; double the mass → half the acceleration. 2) Conservation of Energy: gravitational potential energy E_p = m·g·h converts directly into kinetic energy E_k = ½·m·v². Worked example: dropping a 2 kg ball from h = 5 m starts with E_p = 2 × 9.81 × 5 = 98.1 Joules. Right before impact, ½mv² = mgh → mass cancels and v = √(2·g·h) ≈ 9.9 m/s!",
+        experiment_sv: "Öppna Newton- & Energilabbet (`newton-energy-lab`): dubbla hastigheten v på ett föremål och se att rörelseenergin E_k = ½mv² blir FYRA gånger större (2² = 4) — exakt därför blir bilars bromssträcka 4× längre vid dubbel fart!",
+        experiment_en: "Open the Newton & Energy Lab (`newton-energy-lab`): double an object's velocity v and watch kinetic energy E_k = ½mv² jump by 4× (2² = 4) — the exact physical reason braking distance quadruples when speed doubles!",
+        followups_sv: [
+            "Varför faller en tung sten och en lätt kula lika fort i vakuum (massan förkortas bort)?",
+            "Hur skiljer sig rörelsemängd p = m·v från rörelseenergi E_k = ½mv² vid en krock?",
+            "Hur påverkar friktionskraften F_f = μ · N hur långt en låda glider?",
+        ],
+        followups_en: [
+            "Why do a bowling ball and a feather fall at the exact same acceleration in vacuum?",
+            "What is the real difference between momentum (p = m·v) and kinetic energy (½mv²) in collisions?",
+            "How does friction force (F_f = μ · N) convert kinetic energy into thermal heat?",
+        ],
+        quiz_sv: TutorQuiz {
+            question: "Om en cykel fördubblar sin hastighet från 5 m/s till 10 m/s, hur förändras dess rörelseenergi E_k = ½·m·v²?",
+            options: [
+                "Den blir 4 gånger så stor (eftersom hastigheten v står i kvadrat: 2² = 4)",
+                "Den blir 2 gånger så stor",
+                "Den förblir oförändrad",
+            ],
+            correct_index: 0,
+            explanation: "Exakt rätt! Eftersom E_k växer med v² ger dubbel hastighet 4× så mycket rörelseenergi (och 4× längre bromssträcka)!",
+        },
+        quiz_en: TutorQuiz {
+            question: "If a bicycle doubles its speed from 5 m/s to 10 m/s, how does its kinetic energy E_k = ½·m·v² change?",
+            options: [
+                "It becomes 4× larger (because velocity is squared: 2² = 4)",
+                "It becomes 2× larger",
+                "It stays the same",
+            ],
+            correct_index: 0,
+            explanation: "Spot on! Because kinetic energy scales with v², doubling speed quadruples energy and quadruples braking distance!",
+        },
+        foreman_sv: "Bygg ett interaktivt Newtons-lagar- och energibevarande-labb med live-vektorer och grafer på ce://",
+        foreman_en: "Build an interactive Newton's Laws & Energy Conservation lab with live force vectors and E_k/E_p graphs on ce://",
+    }
+}
+
+priv fn tut_level_prefix(lang: str, level: str) -> str {
+    if lang == "sv" {
+        if level == "kid" {
+            return "Grundläggande förklaring (steg för steg): "
+        }
+        if level == "builder" {
+            return "Tillämpad vetenskap & ingenjörsläge: "
+        }
+        if level == "pro" {
+            return "Första principer & kvantitativ analys: "
+        }
+        return "Så fungerar det på riktigt: "
+    }
+    if level == "kid" {
+        return "Clear step-by-step intuition: "
+    }
+    if level == "builder" {
+        return "Applied science & engineering view: "
+    }
+    if level == "pro" {
+        return "First-principles quantitative analysis: "
+    }
+    "Here is how it really works: "
+}
+
+priv fn tut_level_note(lang: str, level: str, topic: str) -> str {
+    if lang == "sv" {
+        if level == "builder" {
+            return " Labbtips: kontrollera alltid enheter (SI: kg, m, s, A, V, Ω, mol) när du testar '$topic'."
+        }
+        if level == "pro" {
+            return " Fördjupning: härled dimensionell analys och gränsfall (→ 0, → ∞) för ekvationerna i '$topic'."
+        }
+        return ""
+    }
+    if level == "builder" {
+        return " Lab check: always track SI units (kg, m, s, A, V, Ω, mol) when experimenting with '$topic'."
+    }
+    if level == "pro" {
+        return " Deep check: verify dimensional analysis and limiting cases (→ 0, → ∞) for '$topic'."
+    }
+    ""
+}
+
+// =============================================================================
+// Pure VM-Safe Core API: Fallback Reply, Session Memory & Rate Limiting
+// =============================================================================
+
+/// Pure, deterministic, rigorous bilingual Socratic fallback reply teaching real
+/// Physics, Chemistry, Math, Biology, CS, Engineering & Economics with worked numbers,
+/// concrete experiments, 3-option comprehension quizzes, and matched labs/cinema.
+pub fn tutor_fallback_reply(
+    message: str,
+    lang: str,
+    level: str,
+    topic_hint: str,
+) -> TutorChatResp {
+    let norm_lang = normalize_tutor_lang(lang)
+    let norm_level = normalize_tutor_level(level)
+    let topic = tutor_detect_topic(message, topic_hint)
+    let pack = tut_topic_pack(topic)
+    let prefix = tut_level_prefix(norm_lang, norm_level)
+    let extra = tut_level_note(norm_lang, norm_level, topic)
+
+    let reply = if norm_lang == "sv" {
+        "${prefix}${pack.body_sv}\n\n🔬 Verifiera själv: ${pack.experiment_sv}${extra}"
+    } else {
+        "${prefix}${pack.body_en}\n\n🔬 Verify it yourself: ${pack.experiment_en}${extra}"
+    }
+
+    TutorChatResp {
+        ok: true,
+        session_id: "sess:preview",
+        reply: move reply,
+        lang: norm_lang.clone(),
+        level: norm_level,
+        topic: topic,
+        engine_used: "blood-socratic-offline",
+        suggested_followups: if norm_lang == "sv" { pack.followups_sv } else { pack.followups_en },
+        recommended_lab_id: pack.lab_id,
+        recommended_cinema_id: pack.cinema_id,
+        quiz: .Some(if norm_lang == "sv" { pack.quiz_sv } else { pack.quiz_en }),
+        foreman_idea_prompt: if norm_lang == "sv" { pack.foreman_sv } else { pack.foreman_en },
+        turn_count: 2,
+    }
+}
+
+/// Look up an existing learner session (returns a cloned snapshot if present).
+pub fn tutor_get_session(ts: TutorState, learner_id: str) -> Option<TutorSession> {
+    let lid = if learner_id.trim().is_empty() { "guest" } else { learner_id.trim() }
+    for s in ts.sessions {
+        if s.learner_id == lid {
+            return .Some(s.clone())
+        }
+    }
+    .None
+}
+
+/// Increment a learner's solved quiz counter cleanly.
+pub fn tutor_record_quiz_solved(mut ts: TutorState, learner_id: str, now_s: u64) -> u64 {
+    let lid = if learner_id.trim().is_empty() { "guest" } else { learner_id.trim() }
+    let n = ts.sessions.len()
+    for i in 0..n {
+        if ts.sessions[i].learner_id == lid {
+            ts.sessions[i].quizzes_solved += 1
+            ts.sessions[i].updated_at_s = now_s
+            return ts.sessions[i].quizzes_solved
+        }
+    }
+    0
+}
+
+priv fn tut_validate_request_and_rate(
+    ts: TutorState,
+    req: TutorChatReq,
+    now_s: u64,
+) fails { TranaError } {
+    let clean_msg = req.message.trim()
+    if clean_msg.is_empty() || clean_msg.len() > TUTOR_MAX_MSG_BYTES {
+        fail TranaError.InvalidInput
+    }
+    if !tutor_is_kid_safe(clean_msg) {
+        fail TranaError.InvalidInput
+    }
+    let lid = if req.learner_id.trim().is_empty() { "guest" } else { req.learner_id.trim() }
+    let win_len = if ts.rate_window_s == 0 { TUTOR_DEFAULT_RATE_WINDOW_S } else { ts.rate_window_s }
+    for s in ts.sessions {
+        if s.learner_id == lid {
+            let in_window = s.window_start_s > 0 && now_s >= s.window_start_s && (now_s - s.window_start_s) < win_len
+            if in_window && s.window_turns >= TUTOR_RATE_LIMIT_PER_MIN {
+                fail TranaError.ScopeDenied
+            }
+            return
+        }
+    }
+}
+
+priv fn tut_cap_turns(turns: Vec<TutorTurn>, max_turns: u64) -> Vec<TutorTurn> {
+    let n = turns.len()
+    if n <= max_turns {
+        return turns.clone()
+    }
+    let start = n - max_turns
+    let out: Vec<TutorTurn> = []
+    for i in start..n {
+        out.push(turns[i].clone())
+    }
+    out
+}
+
+/// Validate input + kid-safety + per-learner 30/min rate limit, update persistent
+/// `TutorSession` history (capped at 24 turns), track explored topics, and return a
+/// rich `TutorChatResp` with matched science lab, cinema episode, and comprehension quiz.
+pub fn record_tutor_exchange(
+    mut ts: TutorState,
+    req: TutorChatReq,
+    reply_text: str,
+    engine_used: str,
+    now_s: u64,
+) -> TutorChatResp fails { TranaError } {
+    tut_validate_request_and_rate(ts, req, now_s)?
+
+    let clean_msg = req.message.trim()
+    let lid = if req.learner_id.trim().is_empty() { "guest" } else { req.learner_id.trim() }
+    let norm_lang = normalize_tutor_lang(req.lang)
+    let norm_level = normalize_tutor_level(req.level)
+    let topic = tutor_detect_topic(clean_msg, req.topic_hint)
+    let fb = tutor_fallback_reply(clean_msg, norm_lang, norm_level, topic)
+
+    let cleaned_reply = tutor_strip_think_tags(reply_text)
+    let final_reply = if cleaned_reply.is_empty() { fb.reply.clone() } else { cleaned_reply }
+    let final_engine = if engine_used.trim().is_empty() { "blood-socratic-offline" } else { engine_used.trim() }
+
+    let win_len = if ts.rate_window_s == 0 { TUTOR_DEFAULT_RATE_WINDOW_S } else { ts.rate_window_s }
+    let found_idx: Option<u64> = .None
+    for i in 0..ts.sessions.len() {
+        if ts.sessions[i].learner_id == lid {
+            found_idx = .Some(i)
+            break
+        }
+    }
+
+    let idx: u64 = match found_idx {
+        .Some(k) => k,
+        .None => {
+            let sid = "sess:$lid"
+            ts.sessions.push(TutorSession {
+                session_id: move sid,
+                learner_id: lid.clone(),
+                lang: norm_lang.clone(),
+                level: norm_level.clone(),
+                topics_explored: [],
+                turns: [],
+                quizzes_solved: 0,
+                updated_at_s: now_s,
+                window_start_s: now_s,
+                window_turns: 0,
+            })
+            ts.sessions.len() - 1
+        }
+    }
+
+    let in_window = ts.sessions[idx].window_start_s > 0
+        && now_s >= ts.sessions[idx].window_start_s
+        && (now_s - ts.sessions[idx].window_start_s) < win_len
+    if !in_window {
+        ts.sessions[idx].window_start_s = now_s
+        ts.sessions[idx].window_turns = 0
+    }
+    ts.sessions[idx].window_turns += 1
+
+    ts.sessions[idx].lang = norm_lang.clone()
+    ts.sessions[idx].level = norm_level.clone()
+    ts.sessions[idx].updated_at_s = now_s
+    if !tut_vec_has_str(ts.sessions[idx].topics_explored, topic) {
+        ts.sessions[idx].topics_explored.push(topic.clone())
+    }
+    ts.sessions[idx].turns.push(TutorTurn {
+        role: "user",
+        text: clean_msg,
+        lang: norm_lang.clone(),
+        topic: topic.clone(),
+        engine_used: "learner",
+        created_at_s: now_s,
+    })
+    ts.sessions[idx].turns.push(TutorTurn {
+        role: "assistant",
+        text: final_reply.clone(),
+        lang: norm_lang.clone(),
+        topic: topic.clone(),
+        engine_used: final_engine.clone(),
+        created_at_s: now_s,
+    })
+    let capped = tut_cap_turns(ts.sessions[idx].turns.clone(), TUTOR_MAX_TURNS_PER_SESSION)
+    ts.sessions[idx].turns = move capped
+    ts.total_questions += 1
+
+    let sid_out = ts.sessions[idx].session_id.clone()
+    let tcount = ts.sessions[idx].turns.len()
+
+    TutorChatResp {
+        ok: true,
+        session_id: move sid_out,
+        reply: move final_reply,
+        lang: norm_lang,
+        level: norm_level,
+        topic: topic,
+        engine_used: final_engine,
+        suggested_followups: fb.suggested_followups,
+        recommended_lab_id: fb.recommended_lab_id,
+        recommended_cinema_id: fb.recommended_cinema_id,
+        quiz: fb.quiz,
+        foreman_idea_prompt: fb.foreman_idea_prompt,
+        turn_count: tcount,
+    }
+}
+
+// =============================================================================
+// Host Effectful Integrations (Separated from Pure VM Core)
+// - Primary LLM: Qwen4-35B-A3B (`$TRANA_LLM_URL` -> :8082 -> :8080)
+// - Secondary LLM fallback: Qwen3.5-4B (:8081)
+// - Offline neural Piper TTS (`sv_SE-nst-medium` / `en_US-lessac-medium`) + ffmpeg
+// =============================================================================
+
+priv fn tut_system_prompt(lang: str, level: str) -> str {
+    if lang == "sv" {
+        let lvl_sv = if level == "kid" {
+            "Nivå: nybörjare (10-13 år). Förklara med kristallklar intuition, enkla formler med riktiga siffror och steg-för-steg-exempel — dumma aldrig ner fysiken eller kemin."
+        } else if level == "builder" {
+            "Nivå: ung byggare/gymnasienivå. Ta med exakta ekvationer, SI-enheter, ett kort räkneexempel och hur principen används i riktig teknik."
+        } else if level == "pro" {
+            "Nivå: fördjupning/universitetsgrund. Ge skarp första-principer-härledning, gränsfall och kvantitativa beräkningar."
+        } else {
+            "Nivå: vetgirig elev (12-16 år). Förklara exakt VARFÖR fenomenet fungerar med riktiga naturlagar, ett konkret räkneexempel och en egen verifiering."
+        }
+        return "Du är Kindly AI, en briljant, varm och seriöst kunnig lärare i fysik, kemi, matematik, biologi, datavetenskap och ekonomi på Trana (ce://trana). Svara ALLTID på tydlig, naturlig SVENSKA. $lvl_sv KRAV: Lär ut RIKTIG vetenskap och djup förståelse (Newtons lagar F=ma, energi Ek=½mv², Ohms lag V=IR, periodiska systemet, elektronskal, kemiska bindningar, pH, derivata, biologi, algoritmer) — ALDRIG hjärnröta, ytligt flum eller tom underhållning. Förklara alltid VARFÖR med intuition + en konkret siffra/uträkning + en kort kontrollfråga eller experiment (4-7 skarpa meningar). Håll allt 100% vetenskapligt korrekt och barnvänligt."
+    }
+    let lvl_en = if level == "kid" {
+        "Level: starter (ages 10-13). Teach real concepts with crystal-clear intuition, concrete numbers, and step-by-step reasoning — never dumb down the actual science."
+    } else if level == "builder" {
+        "Level: young builder / high-school STEM. Include exact equations, SI units, a worked numeric example, and real engineering application."
+    } else if level == "pro" {
+        "Level: deep first-principles STEM. Provide rigorous derivations, quantitative tradeoffs, and limiting cases."
+    } else {
+        "Level: curious learner (ages 12-16). Explain WHY the phenomenon works using real laws of nature, a concrete worked example, and a hands-on verification."
+    }
+    "You are Kindly AI, a warm, brilliant, deeply educational STEM tutor on Trana (ce://trana) specializing in Physics, Chemistry, Mathematics, Biology, Computer Science, Engineering, and Economics. Respond strictly in clear, vivid ENGLISH. $lvl_en RULES: Teach REAL substance and genuine understanding (Newton's Laws F=ma, Conservation of Energy Ek=½mv², Ohm's Law V=IR, Optics, Periodic Table, Electron Shells, Bonding, Balancing Equations, pH, Calculus, DNA, Algorithms, Unit Economics) — ZERO brainrot, ZERO shallow fluff. Always teach WHY with clear intuition, concrete numbers or a short worked calculation, and one check-your-understanding question (4-7 crisp sentences). Stay 100% scientifically accurate and kid-safe."
+}
+
+priv fn tut_read_env_var(var_name: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("printenv \"$$1\" 2>/dev/null || true")
+    cmd.args.push("--")
+    cmd.args.push(var_name.clone())
+    cmd.timeout_ns = 1000000000
+    let out = std.sys.Process.run(cmd) catch {
+        _ => return "",
+    }
+    out.stdout.trim()
+}
+
+priv fn tut_read_gateway_token() -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let override_path = tut_read_env_var("TRANA_LLM_TOKEN_FILE")
+    let token_path = if !override_path.is_empty() {
+        override_path
+    } else {
+        let home = tut_read_env_var("HOME")
+        if home.is_empty() {
+            return .None
+        }
+        std.path.join(home, ".config/trana-blood/llm-gateway.token")
+    }
+    let raw = std.sys.Fs.read_text(token_path) catch {
+        _ => return .None,
+    }
+    let tok = raw.trim()
+    if tok.is_empty() {
+        return .None
+    }
+    .Some(tok)
+}
+
+/// Probe live LLM cascade in strict priority order:
+/// 1) Verified Qwen4-35B-A3B gateway (`$TRANA_LLM_URL` or `http://127.0.0.1:19777/v1/chat/completions`)
+///    with `Authorization: Bearer <token>` (read from `$TRANA_LLM_TOKEN_FILE` or
+///    `$HOME/.config/trana-blood/llm-gateway.token`), `model: "ce-net/qwen4-35b-a3b"`,
+///    `reasoning: {"effort":"none"}`, `max_tokens: 450`, `temperature: 0.55` -> `engine_used = "qwen4-35b-a3b"`.
+/// 2) Local Qwen3.5-4B fallback (`http://127.0.0.1:8081/v1/chat/completions`) with
+///    `model: "qwen3.5-4b"`, `chat_template_kwargs: {"enable_thinking":false}` -> `engine_used = "qwen3.5-4b-local"`.
+/// 3) Returns `.None` if offline/unavailable so callers seamlessly use `blood-socratic-offline`.
+pub fn tutor_live_llm_query_with_engine(
+    message: str,
+    lang: str,
+    level: str,
+    history: Vec<TutorTurn>,
+) -> Option<TutorLlmResult> needs { std.sys.Process, std.sys.Fs } {
+    let clean_msg = message.trim()
+    if clean_msg.is_empty() || clean_msg.len() > TUTOR_MAX_MSG_BYTES || !tutor_is_kid_safe(clean_msg) {
+        return .None
+    }
+    let norm_lang = normalize_tutor_lang(lang)
+    let norm_level = normalize_tutor_level(level)
+
+    let msgs: Vec<TutLlmMsg> = []
+    msgs.push(TutLlmMsg {
+        role: "system",
+        content: tut_system_prompt(norm_lang, norm_level),
+    })
+
+    // Include up to the newest 6 turns for crisp conversational continuity
+    let hlen = history.len()
+    let start = if hlen > 6 { hlen - 6 } else { 0 }
+    for i in start..hlen {
+        let t = history[i].clone()
+        let role = if t.role == "assistant" { "assistant" } else { "user" }
+        if !t.text.trim().is_empty() {
+            msgs.push(TutLlmMsg {
+                role: move role,
+                content: tut_slice_utf8_safe(t.text.trim(), 650),
+            })
+        }
+    }
+    msgs.push(TutLlmMsg {
+        role: "user",
+        content: clean_msg,
+    })
+
+    let env_url = tut_read_env_var("TRANA_LLM_URL")
+    let candidates = tutor_llm_candidate_urls(env_url)
+    let gw_token = tut_read_gateway_token()
+
+    for url in candidates {
+        let is_local_4b = url.contains(":8081")
+        let is_gateway = !is_local_4b
+
+        if is_gateway && gw_token.is_none() && url.contains(":19777") {
+            // Gateway requires Bearer token; skip cleanly to local 4B fallback when token file missing
+            continue
+        }
+
+        let payload = if is_local_4b {
+            std.json.encode(TutLlmLocalReq {
+                model: "qwen3.5-4b",
+                messages: msgs.clone(),
+                max_tokens: 360,
+                temperature: 0.55,
+                chat_template_kwargs: TutLlmTemplateKwargs { enable_thinking: false },
+            })
+        } else {
+            std.json.encode(TutLlmGatewayReq {
+                model: "ce-net/qwen4-35b-a3b",
+                reasoning: TutLlmReasoning { effort: "none" },
+                messages: msgs.clone(),
+                max_tokens: 450,
+                temperature: 0.55,
+            })
+        }
+
+        let max_time_s = if is_local_4b { "10" } else { "14" }
+        let timeout_ns: u64 = if is_local_4b { 11000000000 } else { 15000000000 }
+
+        let cmd = std.sys.command("curl")
+        cmd.args.push("-sf")
+        cmd.args.push("--connect-timeout")
+        cmd.args.push("2")
+        cmd.args.push("--max-time")
+        cmd.args.push(move max_time_s)
+        cmd.args.push("-H")
+        cmd.args.push("Content-Type: application/json")
+        if is_gateway {
+            match gw_token.clone() {
+                .Some(tok) => {
+                    cmd.args.push("-H")
+                    cmd.args.push("Authorization: Bearer $tok")
+                },
+                .None => {},
+            }
+        }
+        cmd.args.push("-d")
+        cmd.args.push(move payload)
+        cmd.args.push(url.clone())
+        cmd.timeout_ns = timeout_ns
+
+        let out_opt: Option<std.sys.Output> = try {
+            .Some(std.sys.Process.run(cmd)?)
+        } catch {
+            _ => .None,
+        }
+        let .Some(out) = out_opt else {
+            continue
+        }
+        let parsed_opt: Option<TutLlmChatResp> = try {
+            .Some(std.json.decode<TutLlmChatResp>(out.stdout)?)
+        } catch {
+            _ => .None,
+        }
+        let .Some(parsed) = parsed_opt else {
+            continue
+        }
+        if parsed.choices.is_empty() {
+            continue
+        }
+        let raw_content = parsed.choices[0].message.content.clone()
+        let clean = tutor_strip_think_tags(raw_content)
+        if clean.is_empty() {
+            continue
+        }
+        let engine = tutor_resolve_engine_name(parsed.model, url)
+        return .Some(TutorLlmResult {
+            reply: move clean,
+            engine_used: move engine,
+            endpoint: url.clone(),
+        })
+    }
+    .None
+}
+
+/// Backward-compatible wrapper returning the live LLM reply text (`Option<str>`).
+pub fn tutor_live_llm_query(
+    message: str,
+    lang: str,
+    level: str,
+    history: Vec<TutorTurn>,
+) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    match tutor_live_llm_query_with_engine(message, lang, level, history) {
+        .Some(res) => .Some(res.reply),
+        .None => .None,
+    }
+}
+
+/// High-level handler combining validation, Qwen4-35B-A3B -> Qwen3.5-4B probe,
+/// automatic Pure Blood Socratic offline fallback (`blood-socratic-offline`),
+/// and persistent session recording with exact `engine_used` reporting.
+pub fn tutor_handle_chat(
+    mut ts: TutorState,
+    req: TutorChatReq,
+    now_s: u64,
+) -> TutorChatResp needs { std.sys.Process, std.sys.Fs } fails { TranaError } {
+    tut_validate_request_and_rate(ts, req, now_s)?
+
+    let norm_lang = normalize_tutor_lang(req.lang)
+    let norm_level = normalize_tutor_level(req.level)
+    let existing_turns: Vec<TutorTurn> = match tutor_get_session(ts, req.learner_id) {
+        .Some(sess) => sess.turns,
+        .None => [],
+    }
+
+    let reply_text = ""
+    let engine = "blood-socratic-offline"
+    if req.use_live_llm {
+        match tutor_live_llm_query_with_engine(req.message, norm_lang, norm_level, existing_turns) {
+            .Some(live) => {
+                reply_text = live.reply
+                engine = live.engine_used
+            },
+            .None => {},
+        }
+    }
+    record_tutor_exchange(mut ts, req, reply_text, engine, now_s)?
+}
+
+/// Synthesize offline neural Swedish (`sv_SE-nst-medium`) or English
+/// (`en_US-lessac-medium`) speech into a deterministic BLAKE3-cached `.m4a` file
+/// (`<out_dir>/tts-<hash16>.m4a`) normalized with ffmpeg loudnorm (-14 LUFS).
+/// Returns `.Some(path)` on cache hit or successful synthesis, `.None` cleanly on error.
+pub fn tutor_synthesize_speech_file(
+    text: str,
+    lang: str,
+    out_dir: str,
+) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let norm_lang = normalize_tutor_lang(lang)
+    let clean = tutor_sanitize_tts_text(text)
+    if clean.is_empty() {
+        return .None
+    }
+    let dir_trimmed = out_dir.trim()
+    if dir_trimmed.is_empty() || dir_trimmed.contains("..") {
+        return .None
+    }
+
+    let fname = tutor_tts_cache_filename(norm_lang, clean)
+    let m4a_path = std.path.join(dir_trimmed.clone(), fname.clone())
+
+    let already_cached = std.sys.Fs.exists(m4a_path.clone()) catch { _ => false }
+    if already_cached {
+        let st_ok = try {
+            let st = std.sys.Fs.stat(m4a_path.clone())?
+            st.len > 0
+        } catch {
+            _ => false,
+        }
+        if st_ok {
+            return .Some(m4a_path)
+        }
+    }
+
+    let dir_ok = try {
+        std.sys.Fs.make_dir_all(dir_trimmed.clone())?
+        true
+    } catch {
+        _ => false,
+    }
+    if !dir_ok {
+        return .None
+    }
+
+    let stem = fname.replace(".m4a", "")
+    let txt_path = std.path.join(dir_trimmed.clone(), "$stem.txt")
+    let wav_path = std.path.join(dir_trimmed.clone(), "$stem.wav")
+    let tmp_m4a_path = std.path.join(dir_trimmed, "$stem.tmp.m4a")
+
+    let write_ok = try {
+        std.sys.Fs.write(txt_path.clone(), std.bytes.of_str(clean))?
+        true
+    } catch {
+        _ => false,
+    }
+    if !write_ok {
+        return .None
+    }
+
+    let voice_model = if norm_lang == "sv" {
+        "sv_SE-nst-medium.onnx"
+    } else {
+        "en_US-lessac-medium.onnx"
+    }
+
+    // Invoke Piper safely via positional arguments (user text stays strictly in txt_path)
+    let piper_cmd = std.sys.command("sh")
+    piper_cmd.args.push("-c")
+    piper_cmd.args.push("P=\"$$HOME/.local/bin/piper\"; [ -x \"$$P\" ] || P=\"$$(command -v piper || true)\"; [ -x \"$$P\" ] && [ -f \"$$HOME/.local/share/piper-voices/$$1\" ] && exec \"$$P\" -m \"$$HOME/.local/share/piper-voices/$$1\" -i \"$$2\" -f \"$$3\"")
+    piper_cmd.args.push("--")
+    piper_cmd.args.push(move voice_model)
+    piper_cmd.args.push(txt_path.clone())
+    piper_cmd.args.push(wav_path.clone())
+    piper_cmd.timeout_ns = 15000000000
+
+    let piper_ok = try {
+        let _ = std.sys.Process.run(piper_cmd)?
+        true
+    } catch {
+        _ => false,
+    }
+    let _ = try std.sys.Fs.remove(txt_path)
+    if !piper_ok {
+        let _ = try std.sys.Fs.remove(wav_path)
+        return .None
+    }
+
+    let ff_cmd = std.sys.command("ffmpeg")
+    ff_cmd.args.push("-y")
+    ff_cmd.args.push("-loglevel")
+    ff_cmd.args.push("error")
+    ff_cmd.args.push("-i")
+    ff_cmd.args.push(wav_path.clone())
+    ff_cmd.args.push("-af")
+    ff_cmd.args.push("loudnorm=I=-14:TP=-1.5:LRA=11")
+    ff_cmd.args.push("-c:a")
+    ff_cmd.args.push("aac")
+    ff_cmd.args.push("-b:a")
+    ff_cmd.args.push("96k")
+    ff_cmd.args.push(tmp_m4a_path.clone())
+    ff_cmd.timeout_ns = 15000000000
+
+    let ff_ok = try {
+        let _ = std.sys.Process.run(ff_cmd)?
+        true
+    } catch {
+        _ => false,
+    }
+    let _ = try std.sys.Fs.remove(wav_path)
+    if !ff_ok {
+        let _ = try std.sys.Fs.remove(tmp_m4a_path)
+        return .None
+    }
+
+    let moved = try {
+        std.sys.Fs.rename(tmp_m4a_path.clone(), m4a_path.clone())?
+        true
+    } catch {
+        _ => false,
+    }
+    if !moved {
+        let _ = try std.sys.Fs.remove(tmp_m4a_path)
+        return .None
+    }
+
+    let final_ok = try {
+        let st = std.sys.Fs.stat(m4a_path.clone())?
+        st.len > 0
+    } catch {
+        _ => false,
+    }
+    if final_ok {
+        return .Some(m4a_path)
+    }
+    .None
+}

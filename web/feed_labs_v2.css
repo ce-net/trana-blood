@@ -1,0 +1,654 @@
+/* ==========================================================================
+   Trana Feed Labs v2 + Bilingual SV/EN Observatory Polish + Remix Seeds
+   Twinton Observatory Design System · Dark & Light Compatible · Mobile-First
+   Extends styles.css & feed_labs.css without mutating existing selectors.
+   ========================================================================== */
+
+:root {
+  --tlab-v2-cyan: #38bdf8;
+  --tlab-v2-cyan-soft: rgba(56, 189, 248, 0.16);
+  --tlab-v2-coral: #f06565;
+  --tlab-v2-coral-soft: rgba(240, 101, 101, 0.16);
+  --tlab-v2-gold: #fde047;
+  --tlab-v2-gold-soft: rgba(253, 224, 71, 0.16);
+  --tlab-v2-violet: #a78bfa;
+  --tlab-v2-violet-soft: rgba(167, 139, 250, 0.18);
+  --tlab-v2-glass: rgba(10, 13, 11, 0.84);
+  --tlab-v2-glow-amber: 0 0 26px rgba(245, 165, 36, 0.34);
+  --tlab-v2-glow-live: 0 0 22px rgba(155, 209, 107, 0.32);
+}
+
+:root[data-theme="light"] {
+  --tlab-v2-glass: rgba(251, 251, 248, 0.92);
+  --tlab-v2-glow-amber: 0 8px 24px rgba(199, 123, 6, 0.22);
+  --tlab-v2-glow-live: 0 8px 20px rgba(56, 122, 27, 0.18);
+}
+
+/* --------------------------------------------------------------------------
+   1. Floating & Inline Bilingual Language Pill Bar (🇸🇪 SV | 🇬🇧 EN)
+   -------------------------------------------------------------------------- */
+.trana-lang-float {
+  position: fixed;
+  right: 14px;
+  bottom: 16px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--tlab-v2-glass);
+  border: 1px solid var(--line-2, #323832);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(245, 165, 36, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.trana-lang-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--well, #141614);
+  border: 1px solid var(--line-2, #323832);
+}
+
+.trana-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2, #9aa097);
+  font: 700 12px/1 var(--mono, monospace);
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.trana-lang-btn:hover {
+  color: var(--ink, #eef0ec);
+}
+
+.trana-lang-btn:active {
+  transform: scale(0.95);
+}
+
+.trana-lang-btn.active {
+  background: var(--amber-soft, rgba(245, 165, 36, 0.16));
+  border-color: var(--amber, #f5a524);
+  color: var(--amber, #f5a524);
+  box-shadow: 0 0 12px rgba(245, 165, 36, 0.25);
+}
+
+.trana-lang-sep {
+  color: var(--line-2, #323832);
+  font: 600 11px/1 var(--mono, monospace);
+  user-select: none;
+}
+
+/* --------------------------------------------------------------------------
+   2. Cinematic Full-Bleed Observatory Polish + Cinema Poster Hover Glow
+      & 🇸🇪 SV DUB Badge
+   -------------------------------------------------------------------------- */
+.cinema-poster-card,
+.tlab-cinema-card {
+  position: relative;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.26s ease;
+}
+
+.cinema-poster-card:hover,
+.tlab-cinema-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--amber, #f5a524);
+  box-shadow: var(--tlab-v2-glow-amber), 0 16px 38px rgba(0, 0, 0, 0.48);
+}
+
+.cinema-poster-card:hover .cinema-play-pill,
+.tlab-cinema-card:hover .cinema-play-pill {
+  transform: scale(1.06);
+  box-shadow: 0 0 24px rgba(245, 165, 36, 0.6);
+}
+
+.cinema-play-pill {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cinema-sv-dub-badge,
+.tlab-sv-dub-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(11, 46, 94, 0.92), rgba(14, 24, 18, 0.92));
+  border: 1px solid #facc15;
+  color: #fef08a;
+  font: 800 10.5px/1.1 var(--mono, monospace);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 12px rgba(250, 204, 21, 0.28);
+  pointer-events: none;
+}
+
+.cinema-audio-toggle-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tlab-v2-shell {
+  border: 1px solid rgba(245, 165, 36, 0.28);
+  background: radial-gradient(circle at top right, rgba(245, 165, 36, 0.06), transparent 46%), var(--surface, #0d0f0d);
+}
+
+.tlab-v2-shell .tlab-stage {
+  height: clamp(300px, 46vw, 410px);
+}
+
+.tlab-v2-stage-bleed {
+  margin-left: -1px;
+  margin-right: -1px;
+}
+
+/* --------------------------------------------------------------------------
+   3. TNT Voxel Arena Controls & Collapse Meter
+   -------------------------------------------------------------------------- */
+.tlab-tnt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.tlab-tnt-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2, #323832);
+  background: var(--well, #141614);
+  color: var(--ink, #eef0ec);
+  font: 700 12.5px/1.1 var(--sans, system-ui);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease, box-shadow 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tlab-tnt-tool:hover {
+  border-color: var(--amber, #f5a524);
+}
+
+.tlab-tnt-tool:active {
+  transform: scale(0.96);
+}
+
+.tlab-tnt-tool.active {
+  border-color: var(--amber, #f5a524);
+  background: var(--amber-soft, rgba(245, 165, 36, 0.18));
+  color: var(--amber, #f5a524);
+  box-shadow: 0 0 14px rgba(245, 165, 36, 0.24);
+}
+
+.tlab-tnt-detonate {
+  background: linear-gradient(135deg, #ef4444, #f59e0b);
+  border-color: #fbbf24;
+  color: #090a09;
+  font-weight: 800;
+  box-shadow: 0 4px 18px rgba(239, 68, 68, 0.38);
+}
+
+.tlab-tnt-detonate:hover {
+  filter: brightness(1.08);
+  border-color: #fde047;
+}
+
+.tlab-meter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tlab-meter-track {
+  flex: 1 1 180px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ground, #070807);
+  border: 1px solid var(--line-2, #323832);
+  overflow: hidden;
+}
+
+.tlab-meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5a524, #ef4444, #9bd16b);
+  transition: width 0.2s ease;
+}
+
+.tlab-meter-label {
+  font: 700 11.5px/1.2 var(--mono, monospace);
+  color: var(--ink-2, #9aa097);
+}
+
+/* --------------------------------------------------------------------------
+   4. FPV Quadcopter Touch / Flight Controls
+   -------------------------------------------------------------------------- */
+.tlab-fpv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tlab-fpv-pad {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.tlab-fpv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 76px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2, #323832);
+  background: var(--well, #141614);
+  color: var(--ink, #eef0ec);
+  font: 700 13px/1 var(--sans, system-ui);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: background 0.1s ease, border-color 0.1s ease, transform 0.08s ease;
+}
+
+.tlab-fpv-btn.pressed,
+.tlab-fpv-btn:active {
+  background: var(--tlab-v2-cyan-soft);
+  border-color: var(--tlab-v2-cyan);
+  color: var(--tlab-v2-cyan);
+  transform: scale(0.96);
+}
+
+.tlab-fpv-btn-boost {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(155, 209, 107, 0.16));
+  color: #7dd3fc;
+}
+
+/* --------------------------------------------------------------------------
+   5. Game Maker Studio Tile Toolbar & Instant Play Mode Bar
+   -------------------------------------------------------------------------- */
+.tlab-gm-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.tlab-gm-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--live, #9bd16b);
+  background: linear-gradient(135deg, #9bd16b, #4ade80);
+  color: #070a07;
+  font: 800 13.5px/1 var(--sans, system-ui);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: var(--tlab-v2-glow-live);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.tlab-gm-play-btn:hover {
+  filter: brightness(1.07);
+}
+
+.tlab-gm-play-btn:active {
+  transform: scale(0.97);
+}
+
+.tlab-gm-play-btn.is-playing {
+  background: linear-gradient(135deg, #f5a524, #fbbf24);
+  border-color: #f5a524;
+  box-shadow: var(--tlab-v2-glow-amber);
+}
+
+.tlab-gm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--well, #141614);
+  border: 1px solid var(--line, #232723);
+}
+
+.tlab-gm-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2, #323832);
+  background: var(--surface, #0d0f0d);
+  color: var(--ink, #eef0ec);
+  font: 700 12px/1.1 var(--sans, system-ui);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.tlab-gm-tool:hover {
+  border-color: var(--amber, #f5a524);
+}
+
+.tlab-gm-tool.active {
+  border-color: var(--amber, #f5a524);
+  background: var(--amber-soft, rgba(245, 165, 36, 0.2));
+  color: var(--amber, #f5a524);
+  box-shadow: 0 0 12px rgba(245, 165, 36, 0.26);
+}
+
+.tlab-gm-tool[data-tile="2"].active { border-color: #f06565; color: #f87171; background: rgba(240, 101, 101, 0.18); }
+.tlab-gm-tool[data-tile="3"].active { border-color: #9bd16b; color: #9bd16b; background: rgba(155, 209, 107, 0.18); }
+.tlab-gm-tool[data-tile="4"].active { border-color: #fde047; color: #fde047; background: rgba(253, 224, 71, 0.18); }
+.tlab-gm-tool[data-tile="5"].active { border-color: #a78bfa; color: #c4b5fd; background: rgba(167, 139, 250, 0.2); }
+.tlab-gm-tool[data-tile="6"].active { border-color: #38bdf8; color: #7dd3fc; background: rgba(56, 189, 248, 0.2); }
+
+.tlab-gm-touch-pad {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+
+/* --------------------------------------------------------------------------
+   6. Synth Beat Lab 16-Step Glowing Pad Grid
+   -------------------------------------------------------------------------- */
+.tlab-seq-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.tlab-seq-bpm-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 190px;
+  flex: 1 1 200px;
+  max-width: 300px;
+}
+
+.tlab-seq-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.tlab-seq-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 540px;
+  padding: 10px;
+  border-radius: 9px;
+  background: #080b09;
+  border: 1px solid var(--line-2, #323832);
+}
+
+.tlab-seq-row {
+  display: grid;
+  grid-template-columns: 112px repeat(16, minmax(22px, 1fr));
+  gap: 4px;
+  align-items: center;
+}
+
+.tlab-seq-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line, #232723);
+  background: #111512;
+  color: #eef0ec;
+  font: 700 11px/1.1 var(--mono, monospace);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.tlab-seq-label.muted {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.tlab-seq-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tlab-seq-pad {
+  height: 30px;
+  border-radius: 5px;
+  border: 1px solid #222923;
+  background: #121714;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.08s ease, background 0.1s ease, box-shadow 0.12s ease, border-color 0.1s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tlab-seq-pad.beat-start {
+  border-left: 2px solid rgba(255, 255, 255, 0.18);
+}
+
+.tlab-seq-pad:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.tlab-seq-pad:active {
+  transform: scale(0.92);
+}
+
+.tlab-seq-pad.is-playing {
+  border-color: rgba(255, 255, 255, 0.65);
+  background: #1d2620;
+}
+
+.tlab-seq-pad.is-active[data-track="0"] { background: #f5a524; border-color: #fde047; box-shadow: 0 0 12px rgba(245, 165, 36, 0.55); }
+.tlab-seq-pad.is-active[data-track="1"] { background: #f06565; border-color: #fca5a5; box-shadow: 0 0 12px rgba(240, 101, 101, 0.55); }
+.tlab-seq-pad.is-active[data-track="2"] { background: #38bdf8; border-color: #bae6fd; box-shadow: 0 0 12px rgba(56, 189, 248, 0.55); }
+.tlab-seq-pad.is-active[data-track="3"] { background: #a78bfa; border-color: #ddd6fe; box-shadow: 0 0 12px rgba(167, 139, 250, 0.6); }
+.tlab-seq-pad.is-active[data-track="4"] { background: #9bd16b; border-color: #d9f99d; box-shadow: 0 0 12px rgba(155, 209, 107, 0.55); }
+.tlab-seq-pad.is-active[data-track="5"] { background: #fde047; border-color: #fef9c3; box-shadow: 0 0 12px rgba(253, 224, 71, 0.55); }
+
+.tlab-seq-pad.is-active.is-playing {
+  transform: scale(1.08);
+  filter: brightness(1.22);
+}
+
+/* --------------------------------------------------------------------------
+   7. Remix Seed Share Drawer, Modal & Toast
+   -------------------------------------------------------------------------- */
+.tlab-remix-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--well, #141614);
+  border: 1px solid rgba(245, 165, 36, 0.42);
+  animation: tlab-pop-in 0.2s ease;
+}
+
+.tlab-remix-drawer[hidden] {
+  display: none;
+}
+
+.tlab-remix-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tlab-remix-input {
+  flex: 1 1 220px;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2, #323832);
+  background: var(--ground, #070807);
+  color: var(--amber, #f5a524);
+  font: 600 12px/1.3 var(--mono, monospace);
+}
+
+.tlab-remix-input:focus {
+  outline: none;
+  border-color: var(--amber, #f5a524);
+  box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.2);
+}
+
+.tlab-remix-status {
+  font: 600 12px/1.35 var(--mono, monospace);
+  color: var(--live, #9bd16b);
+}
+
+.tlab-remix-status.is-error {
+  color: var(--danger, #f06565);
+}
+
+.tlab-remix-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  z-index: 90;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #101612;
+  border: 1px solid var(--amber, #f5a524);
+  color: #eef0ec;
+  font: 700 13px/1.35 var(--sans, system-ui);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), var(--tlab-v2-glow-amber);
+  animation: tlab-pop-in 0.2s ease;
+}
+
+.tlab-remix-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(4, 6, 5, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.tlab-remix-modal {
+  width: min(520px, 100%);
+  background: var(--surface, #0d0f0d);
+  border: 1px solid var(--amber, #f5a524);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68);
+}
+
+/* --------------------------------------------------------------------------
+   8. Mobile-First Responsive Rules
+   -------------------------------------------------------------------------- */
+@media (max-width: 680px) {
+  .trana-lang-float {
+    right: 10px;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    padding: 3px;
+  }
+
+  .trana-lang-btn {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .tlab-v2-shell .tlab-stage {
+    height: clamp(260px, 66vw, 340px);
+  }
+
+  .tlab-tnt-tool,
+  .tlab-gm-tool,
+  .tlab-gm-play-btn {
+    min-height: 44px;
+    flex: 1 1 auto;
+  }
+
+  .tlab-fpv-btn {
+    min-height: 48px;
+    flex: 1 1 22%;
+    padding: 8px 8px;
+    font-size: 12px;
+  }
+
+  .tlab-seq-pad {
+    height: 34px;
+  }
+
+  .tlab-remix-toast {
+    bottom: calc(114px + env(safe-area-inset-bottom));
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 440px) {
+  .tlab-seq-row {
+    grid-template-columns: 94px repeat(16, minmax(22px, 1fr));
+  }
+  .tlab-seq-label {
+    font-size: 10px;
+    padding: 4px 6px;
+  }
+}
