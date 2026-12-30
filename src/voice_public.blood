@@ -247,7 +247,7 @@ priv fn vp_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.7.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -831,7 +831,7 @@ pub fn serve_voice_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=86400, immutable\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=86400, immutable\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.7.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 

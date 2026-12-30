@@ -22,8 +22,8 @@
     <span class="dot-live" title="Blood 0.0.26 engine live on ce://trana"></span>
     <span class="brand">trana</span>
     <span class="pill mono">ce://trana</span>
-    <span class="pill pill-amber mono">blood 0.0.26 · v2.6</span>
-    <span class="pill pill-green mono">Federated ce:// Caps · Qwen4-35B</span>
+    <span class="pill pill-amber mono">blood 0.0.26 · v2.7</span>
+    <span class="pill pill-green mono">Zero-Upload Peer FS · ce:// Caps</span>
   </div>
   <nav class="desk-nav" aria-label="Main navigation">
     <button class="nav-btn active" data-tab="discover" data-i18n="nav.discover">For You</button>
@@ -351,6 +351,7 @@
         </select>
         <button id="btn-open-publish-video" class="btn btn-amber">+ Upload Video</button>
         <button id="btn-open-go-live" class="btn btn-live">Go Live Now</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-jump-tab="networks">Mirrors &amp; Revocation →</button>
       </div>
     </div>
     <div id="live-banner-wrap"></div>
@@ -595,6 +596,53 @@
     </div>
 
     <div id="network-grid" class="card-grid"></div>
+
+    <!-- v2.7.0 DISTRIBUTED INDIVIDUALLY-HOSTED CONTENT, VERIFIED MIRRORS & INSTANT REVOCATION -->
+    <div id="dist-content-panel" class="panel mt">
+      <div class="section-head" style="margin-bottom:10px">
+        <div>
+          <div class="eyebrow mono">TRANA-DIST-CONTENT-1.0 · ZERO-UPLOAD DIRECT PEER FILESYSTEM · BLAKE3 MIRRORS · INSTANT 410 REVOCATION</div>
+          <h3>Distributed Content, Mirrors &amp; Revocation</h3>
+          <p class="muted sm">Every machine hosts its own videos &amp; files directly via capability-gated <code>DirectPeerFilesystem</code> (zero upload to Ocean — <code>ce://ocean</code> consumes <code>/api/content/catalog</code> as viewer). Mirrors verify BLAKE3-256 bit-for-bit; owner revocations cascade instantly to <code>HTTP 410 Gone</code>.</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-dist-refresh" class="btn btn-amber btn-sm">Refresh Catalog</button>
+          <button type="button" id="btn-dist-wellknown" class="btn btn-ghost btn-sm">Inspect Capability</button>
+          <a class="btn btn-danger btn-sm mono" href="ce://approve" title="Hardware Passkey Lock for PermanentDelete Hard Purge">Passkey Lock · ce://approve</a>
+        </div>
+      </div>
+
+      <div id="dist-summary-pills" class="chip-row">
+        <span class="pill pill-green mono" id="dist-pill-active">Active: —</span>
+        <span class="pill pill-amber mono" id="dist-pill-direct">Zero-Upload Peer FS: —</span>
+        <span class="pill mono" id="dist-pill-mirrors">Verified Mirrors: —</span>
+        <span class="pill pill-danger mono" id="dist-pill-revoked">Revoked Tombstones: —</span>
+        <span class="pill pill-green mono">ce://ocean Viewer Synced</span>
+      </div>
+
+      <div id="dist-content-grid" class="card-grid mt-sm"></div>
+
+      <div class="two-col mt">
+        <div class="sub-box">
+          <div class="mono label">LIVE RESOLUTION &amp; REVOCATION PROBE (GET /api/content/resolve · 410 CHECK)</div>
+          <form id="dist-resolve-form" class="form-stack mt-sm">
+            <input id="dist-resolve-cid" class="input mono" placeholder="Enter BLAKE3 CID (e.g. blake3:...) to resolve or verify 410 Gone" required>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-amber btn-sm">Resolve Healthiest Replica</button>
+              <button type="button" id="btn-dist-test-direct" class="btn btn-ghost btn-sm">Test Direct Peer FS Gate</button>
+            </div>
+          </form>
+          <pre id="dist-live-output" class="mono code-box mt-sm">Click any object's "Resolve Live" button or probe a CID to inspect origin/mirror selection, failover, and HTTP 410 revocation receipts.</pre>
+        </div>
+
+        <div class="sub-box">
+          <div class="mono label">CRYPTOGRAPHIC REVOCATION TOMBSTONES (MONOTONIC EPOCH CASCADE)</div>
+          <div id="dist-tombstones-list" class="stack-sm mt-sm">
+            <div class="muted sm">No revoked tombstones yet.</div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div class="two-col mt">
       <form id="network-form" class="panel form-stack">

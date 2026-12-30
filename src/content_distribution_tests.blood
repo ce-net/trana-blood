@@ -1,0 +1,1167 @@
+namespace trana
+
+// =============================================================================
+// Blood VM Tests for `TRANA-DIST-CONTENT-1.0` (20 Tests · 0 Lint Findings)
+// Distributed Individually-Hosted Video/Content/File Redistribution,
+// Zero-Upload `DirectPeerFilesystem` Access & Instant Cryptographic Revocation
+// =============================================================================
+
+priv fn mk_publish_req(
+    cid: str,
+    did: str,
+    node_name: str,
+    ce_uri: str,
+    title: str,
+    scope: str,
+    policy: RedistributionPolicy,
+    latency_ms: u64,
+) -> PublishContentReq {
+    PublishContentReq {
+        grant_id: "",
+        cid: cid.clone(),
+        origin_node_did: did.clone(),
+        origin_node_name: node_name.clone(),
+        origin_ce_uri: ce_uri.clone(),
+        title: title.clone(),
+        mime_type: "video/mp4",
+        byte_len: 14500000,
+        scope: scope.clone(),
+        redistribution_policy: policy,
+        hosting_mode: ContentHostingMode.CapabilityUri,
+        peer_fs_mount_id: "",
+        relative_path: "",
+        required_cap: "",
+        origin_latency_ms: latency_ms,
+    }
+}
+
+priv fn expect_dist_err<T>(res: Result<T, ContentDistError>, want: ContentDistError) -> bool {
+    match res {
+        .Err(e) => e == want,
+        .Ok(_) => false,
+    }
+}
+
+test "dist_01_publish_valid_hosted_content_origin_and_catalog" {
+    let dist = empty_content_distribution()
+    let cid1 = compute_content_blake3_cid("hero-loop-16x9.mp4:v1")
+    let cid2 = compute_content_blake3_cid("ocean-dataset.parquet:v1")
+
+    let r1 = match (try publish_hosted_content(
+        mut dist,
+        mk_publish_req(
+            cid1,
+            "did:ce:4b491e1f42b6ef3c",
+            "leif-desk",
+            "ce://social-blitz@4b491e1f42b6ef3c/media/hero-loop-16x9.mp4",
+            "CE-Net Launch Hero Loop 16x9",
+            "Public",
+            RedistributionPolicy.AllowOpenMirror,
+            32,
+        ),
+        1798594000,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(r1.ok)
+    assert(r1.protocol == "TRANA-DIST-CONTENT-1.0")
+    assert(r1.origin.cid == cid1)
+    assert(r1.origin.revocation_epoch == 1)
+    assert(r1.origin.state == ContentObjectState.Active)
+    assert(r1.total_origins == 1)
+
+    let r2 = match (try publish_hosted_content(
+        mut dist,
+        mk_publish_req(
+            cid2,
+            "did:ce:a485ec37de010001",
+            "debian",
+            "ce://ocean/cid/$cid2",
+            "Ocean Benchmark Dataset",
+            "OrgInternal",
+            RedistributionPolicy.AllowAttenuatedMirror,
+            18,
+        ),
+        1798594005,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(r2.ok)
+    assert(r2.total_origins == 2)
+
+    let cat = list_distributed_content_catalog(dist, true)
+    assert(cat.ok)
+    assert(cat.ocean_viewer_compatible)
+    assert(cat.total_active_objects == 2)
+    assert(cat.revoked_tombstone_count == 0)
+}
+
+test "dist_02_rejects_loopback_raw_http_path_traversal_fail_closed" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("reject-uri-check")
+
+    let loopback_cases: Vec<str> = [
+        "http://127.0.0.1:7780/ce/social-blitz/media/hero.mp4",
+        "ce://127.0.0.1/media/hero.mp4",
+        "ce://localhost/media/hero.mp4",
+        "ce://[::1]/media/hero.mp4",
+        "ce://0.0.0.0/media/hero.mp4",
+    ]
+    for u in loopback_cases {
+        let res = try publish_hosted_content(
+            mut dist,
+            mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", u, "Loopback", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+            1798594010,
+        )
+        assert(expect_dist_err(res, ContentDistError.LoopbackForbidden))
+    }
+
+    let raw_http_cases: Vec<str> = [
+        "http://cdn.example.com/video.mp4",
+        "https://cdn.example.com/video.mp4",
+    ]
+    for u in raw_http_cases {
+        let res = try publish_hosted_content(
+            mut dist,
+            mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", u, "RawHttp", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+            1798594011,
+        )
+        assert(expect_dist_err(res, ContentDistError.RawHttpForbidden))
+    }
+
+    let trav_cases: Vec<str> = [
+        "ce://social-blitz/../../etc/passwd",
+        "ce://social-blitz/media/%2e%2e/secret.mp4",
+        "ce://social-blitz/media\\evil.mp4",
+        "ce://social-blitz/media//double.mp4",
+    ]
+    for u in trav_cases {
+        let res = try publish_hosted_content(
+            mut dist,
+            mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", u, "Trav", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+            1798594012,
+        )
+        assert(expect_dist_err(res, ContentDistError.PathTraversalDenied))
+    }
+    assert(dist.origins.is_empty())
+}
+
+test "dist_03_rejects_all_10_secret_and_pii_families_fail_closed" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("secret-check")
+    let samples: Vec<str> = [
+        "Demo sk-proj-999999999999",
+        "OpenAI sk-1234567890abcdef",
+        "Repo ghp_1234567890abcdef",
+        "Bucket AKIAIOSFODNN7EXAMPLE",
+        "Map AIzaSyDummyGoogleKey123",
+        "Slack xoxb-12345-67890",
+        "Key -----BEGIN PRIVATE KEY-----",
+        "Auth Bearer eyJhbGciOiJIUzI1NiJ9",
+        "Billing sk_live_51abcdef123456",
+        "Config password=supersecret",
+        "Swedish ID 19900101-1234 leaked",
+        "US SSN 123-45-6789 leaked",
+    ]
+    for s in samples {
+        let res = try publish_hosted_content(
+            mut dist,
+            mk_publish_req(
+                cid,
+                "did:ce:4b491e1f42b6ef3c",
+                "leif-desk",
+                "ce://social-blitz/media/clean.mp4",
+                s,
+                "Public",
+                RedistributionPolicy.AllowOpenMirror,
+                20,
+            ),
+            1798594020,
+        )
+        assert(expect_dist_err(res, ContentDistError.SecretRejected))
+    }
+    // Verify benign words (`leif-desk-revoke`, `Asia`, dates, CIDs) do NOT false-positive
+    assert(!dist_contains_secret_or_pii("Release 2026-12-30 hero-loop-16x9.mp4"))
+    assert(!dist_contains_secret_or_pii("ed25519:sig:leif-desk-revoke-9988"))
+    assert(!dist_contains_secret_or_pii("Geography of Asia and Europe"))
+    assert(!dist_contains_secret_or_pii(cid))
+}
+
+test "dist_04_rejects_invalid_cid_did_scope_and_duplicate_publish" {
+    let dist = empty_content_distribution()
+    let good_cid = compute_content_blake3_cid("dup-video")
+
+    let r1 = try publish_hosted_content(
+        mut dist,
+        mk_publish_req("blake3:not-a-valid-hex", "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/v.mp4", "T", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594030,
+    )
+    assert(expect_dist_err(r1, ContentDistError.InvalidCid))
+
+    let r2 = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(good_cid, "node:not-a-did", "leif-desk", "ce://social-blitz/v.mp4", "T", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594031,
+    )
+    assert(expect_dist_err(r2, ContentDistError.InvalidOriginDid))
+
+    let r3 = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(good_cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/v.mp4", "T", "WildcardWorld", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594032,
+    )
+    assert(expect_dist_err(r3, ContentDistError.InvalidScope))
+
+    let ok_res = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(good_cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/v.mp4", "Valid Video", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594033,
+    )
+    assert(ok_res.is_ok())
+
+    let r4 = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(good_cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/v.mp4", "Dup Video", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594034,
+    )
+    assert(expect_dist_err(r4, ContentDistError.AlreadyExists))
+}
+
+test "dist_05_open_mirror_verified_blake3_and_lowest_latency_resolution" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("hero-loop-16x9.mp4:mirror-test")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz@4b491e1f42b6ef3c/media/hero-loop-16x9.mp4", "Hero Loop", "Public", RedistributionPolicy.AllowOpenMirror, 45),
+        1798594040,
+    )
+    assert(p.is_ok())
+
+    let mresp = match (try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/hero-loop-16x9.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 12,
+            announced_epoch: 1,
+        },
+        1798594041,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(mresp.ok)
+    assert(mresp.active_mirrors_for_cid == 1)
+
+    let resolved = match (try resolve_content(dist, cid)) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(resolved.ok)
+    assert(resolved.total_healthy_replicas == 2)
+    assert(resolved.selected.role == "mirror")
+    assert(resolved.selected.node_name == "debian")
+    assert(resolved.selected.latency_ms == 12)
+    assert(!resolved.failover_used)
+    assert(resolved.origin.node_name == "leif-desk")
+    assert(resolved.mirrors.len() == 1)
+}
+
+test "dist_06_rejects_tampered_mirror_blake3_digest_mismatch" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("real-video-bytes")
+    let tampered = compute_content_blake3_cid("tampered-video-bytes")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/real.mp4", "Real Video", "Public", RedistributionPolicy.AllowOpenMirror, 30),
+        1798594050,
+    )
+    assert(p.is_ok())
+
+    let res = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid,
+            mirror_node_did: "did:ce:9999888877776666",
+            mirror_node_name: "evil-peer",
+            mirror_ce_uri: "ce://social-blitz@9999888877776666/media/real.mp4",
+            verified_blake3_cid: tampered,
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 5,
+            announced_epoch: 1,
+        },
+        1798594051,
+    )
+    assert(expect_dist_err(res, ContentDistError.MirrorDigestMismatch))
+    assert(dist.mirrors.is_empty())
+}
+
+test "dist_07_origin_only_policy_denies_all_redistribution" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("private-origin-only-file")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://private-vault/doc.pdf", "Origin Only Doc", "Private", RedistributionPolicy.OriginOnly, 15),
+        1798594060,
+    )
+    assert(p.is_ok())
+
+    let res = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://private-vault@a485ec37de010001/doc.pdf",
+            verified_blake3_cid: cid,
+            mirror_grant_ref: "ed25519:grant:mirror-doc-001",
+            payment_receipt_ref: "",
+            latency_ms: 10,
+            announced_epoch: 1,
+        },
+        1798594061,
+    )
+    assert(expect_dist_err(res, ContentDistError.RedistributionDenied))
+}
+
+test "dist_08_attenuated_mirror_policy_requires_valid_non_escalated_grant" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("attenuated-mirror-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://team-media/demo.mp4", "Team Demo", "OrgInternal", RedistributionPolicy.AllowAttenuatedMirror, 28),
+        1798594070,
+    )
+    assert(p.is_ok())
+
+    let missing = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://team-media@a485ec37de010001/demo.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 14,
+            announced_epoch: 1,
+        },
+        1798594071,
+    )
+    assert(expect_dist_err(missing, ContentDistError.MissingMirrorGrant))
+
+    let escalated = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://team-media@a485ec37de010001/demo.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "ed25519:grant:demo:admin",
+            payment_receipt_ref: "",
+            latency_ms: 14,
+            announced_epoch: 1,
+        },
+        1798594072,
+    )
+    assert(expect_dist_err(escalated, ContentDistError.MissingMirrorGrant))
+
+    let ok_m = match (try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://team-media@a485ec37de010001/demo.mp4",
+            verified_blake3_cid: cid,
+            mirror_grant_ref: "ed25519:grant:mirror-demo-ro-01",
+            payment_receipt_ref: "",
+            latency_ms: 14,
+            announced_epoch: 1,
+        },
+        1798594073,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(ok_m.ok)
+    assert(ok_m.active_mirrors_for_cid == 1)
+}
+
+test "dist_09_capability_paid_mirror_requires_grant_and_payment_receipt" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("paid-4k-film")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://studio/film4k.mp4", "4K Cinema", "Community", RedistributionPolicy.CapabilityPaidMirror, 35),
+        1798594080,
+    )
+    assert(p.is_ok())
+
+    let no_pay = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://studio@a485ec37de010001/film4k.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "cap:mirror:studio-film4k-001",
+            payment_receipt_ref: "",
+            latency_ms: 16,
+            announced_epoch: 1,
+        },
+        1798594081,
+    )
+    assert(expect_dist_err(no_pay, ContentDistError.MissingMirrorGrant))
+
+    let paid_ok = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://studio@a485ec37de010001/film4k.mp4",
+            verified_blake3_cid: cid,
+            mirror_grant_ref: "cap:mirror:studio-film4k-001",
+            payment_receipt_ref: "market:escrow:ord-987654",
+            latency_ms: 16,
+            announced_epoch: 1,
+        },
+        1798594082,
+    )
+    assert(paid_ok.is_ok())
+}
+
+test "dist_10_failover_when_origin_offline_resolves_to_verified_mirror" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("failover-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz@4b491e1f42b6ef3c/media/hero.mp4", "Failover Video", "Public", RedistributionPolicy.AllowOpenMirror, 10),
+        1798594090,
+    )
+    assert(p.is_ok())
+    let m = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/hero.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 25,
+            announced_epoch: 1,
+        },
+        1798594091,
+    )
+    assert(m.is_ok())
+
+    let r0 = match (try resolve_content(dist, cid)) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(r0.selected.role == "origin")
+    assert(!r0.failover_used)
+
+    let h = match (try update_replica_health(
+        mut dist,
+        UpdateReplicaHealthReq {
+            grant_id: "",
+            cid: cid.clone(),
+            target_node_did: "did:ce:4b491e1f42b6ef3c",
+            healthy: false,
+            latency_ms: 9999,
+        },
+        1798594092,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(h.ok && !h.healthy)
+
+    let r1 = match (try resolve_content(dist, cid)) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(r1.failover_used)
+    assert(r1.selected.role == "mirror")
+    assert(r1.selected.node_name == "debian")
+    assert(r1.total_healthy_replicas == 1)
+
+    let h2 = try update_replica_health(
+        mut dist,
+        UpdateReplicaHealthReq {
+            grant_id: "",
+            cid: cid.clone(),
+            target_node_did: "did:ce:a485ec37de010001",
+            healthy: false,
+            latency_ms: 9999,
+        },
+        1798594093,
+    )
+    assert(h2.is_ok())
+    let no_rep = try resolve_content(dist, cid)
+    assert(expect_dist_err(no_rep, ContentDistError.NoHealthyReplica))
+}
+
+test "dist_11_owner_signed_revocation_cascades_across_all_mirrors_instantly" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("revoke-cascade-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/v.mp4", "Revocable Video", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594100,
+    )
+    assert(p.is_ok())
+    let m1 = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/v.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 15,
+            announced_epoch: 1,
+        },
+        1798594101,
+    )
+    assert(m1.is_ok())
+    let m2 = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:c0ffee0011223344",
+            mirror_node_name: "community-se-01",
+            mirror_ce_uri: "ce://social-blitz@c0ffee0011223344/media/v.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 18,
+            announced_epoch: 1,
+        },
+        1798594102,
+    )
+    assert(m2.is_ok())
+
+    let rev = match (try revoke_hosted_content(
+        mut dist,
+        RevokeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            owner_sig_ref: "ed25519:sig:owner-revoke-00112233",
+            new_epoch: 2,
+            reason: "creator-takedown",
+        },
+        1798594105,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(rev.ok)
+    assert(rev.cascaded_mirrors == 2)
+    assert(rev.tombstone.new_epoch == 2)
+    assert(rev.origin_state == ContentObjectState.Revoked)
+
+    let gone = try resolve_content(dist, cid)
+    assert(expect_dist_err(gone, ContentDistError.ContentRevoked))
+
+    let cat = list_distributed_content_catalog(dist, true)
+    assert(cat.total_active_objects == 0)
+    assert(cat.revoked_tombstone_count == 1)
+}
+
+test "dist_12_unauthorized_peer_cannot_revoke_someone_elses_content" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("owner-protected-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/owner.mp4", "Owner Protected", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594110,
+    )
+    assert(p.is_ok())
+
+    let blocked = try revoke_hosted_content(
+        mut dist,
+        RevokeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:deadbeefcafebabe",
+            owner_sig_ref: "ed25519:sig:spoofed-peer-sig-001",
+            new_epoch: 2,
+            reason: "malicious-takedown",
+        },
+        1798594111,
+    )
+    assert(expect_dist_err(blocked, ContentDistError.UnauthorizedRevoker))
+
+    let still_live = match (try resolve_content(dist, cid)) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(still_live.ok)
+    assert(still_live.state == ContentObjectState.Active)
+}
+
+test "dist_13_rejects_mirror_on_revoked_and_stale_epoch_replay" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("stale-epoch-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/stale.mp4", "Stale Test", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594120,
+    )
+    assert(p.is_ok())
+    let rv = try revoke_hosted_content(
+        mut dist,
+        RevokeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            owner_sig_ref: "ed25519:sig:owner-revoke-epoch2",
+            new_epoch: 2,
+            reason: "revoked",
+        },
+        1798594121,
+    )
+    assert(rv.is_ok())
+
+    let cannot_mirror = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/stale.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 12,
+            announced_epoch: 0,
+        },
+        1798594122,
+    )
+    assert(expect_dist_err(cannot_mirror, ContentDistError.CannotMirrorRevoked))
+
+    let stale_replay = try register_content_mirror(
+        mut dist,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/stale.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 12,
+            announced_epoch: 1,
+        },
+        1798594123,
+    )
+    assert(expect_dist_err(stale_replay, ContentDistError.StaleEpochRevoked))
+
+    let repub = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/stale.mp4", "Stale Test", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594124,
+    )
+    assert(expect_dist_err(repub, ContentDistError.ContentRevoked))
+}
+
+test "dist_14_hard_purge_enforces_permanent_delete_passkey_lock" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("purge-locked-video")
+
+    let p = try publish_hosted_content(
+        mut dist,
+        mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz/media/purge.mp4", "Purge Test", "Public", RedistributionPolicy.AllowOpenMirror, 20),
+        1798594130,
+    )
+    assert(p.is_ok())
+
+    let no_pk = try hard_purge_hosted_content(
+        mut dist,
+        HardPurgeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            passkey_ref: "",
+            reason: "purge",
+        },
+        1798594131,
+    )
+    assert(expect_dist_err(no_pk, ContentDistError.PasskeyRequiredPermanentDelete))
+
+    let wrong_pk = try hard_purge_hosted_content(
+        mut dist,
+        HardPurgeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            passkey_ref: "passkey:Pay:touchid-12345678",
+            reason: "purge",
+        },
+        1798594132,
+    )
+    assert(expect_dist_err(wrong_pk, ContentDistError.PasskeyRequiredPermanentDelete))
+
+    let purged = match (try hard_purge_hosted_content(
+        mut dist,
+        HardPurgeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            passkey_ref: "passkey:PermanentDelete:touchid-a1b2c3d4",
+            reason: "owner-hard-purge",
+        },
+        1798594133,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(purged.ok)
+    assert(purged.state == ContentObjectState.HardPurged)
+
+    let gone_purged = try resolve_content(dist, cid)
+    assert(expect_dist_err(gone_purged, ContentDistError.ContentHardPurged))
+}
+
+test "dist_15_cross_node_tombstone_apply_cascades_on_peer_node" {
+    let leif_desk = empty_content_distribution()
+    let debian = empty_content_distribution()
+    let cid = compute_content_blake3_cid("cross-node-video")
+
+    let req = mk_publish_req(cid, "did:ce:4b491e1f42b6ef3c", "leif-desk", "ce://social-blitz@4b491e1f42b6ef3c/media/hero.mp4", "Cross Node Hero", "Public", RedistributionPolicy.AllowOpenMirror, 24)
+    assert((try publish_hosted_content(mut leif_desk, req, 1798594140)).is_ok())
+    assert((try publish_hosted_content(mut debian, req, 1798594140)).is_ok())
+    assert((try register_content_mirror(
+        mut debian,
+        RegisterMirrorReq {
+            grant_id: "",
+            cid: cid.clone(),
+            mirror_node_did: "did:ce:a485ec37de010001",
+            mirror_node_name: "debian",
+            mirror_ce_uri: "ce://social-blitz@a485ec37de010001/media/hero.mp4",
+            verified_blake3_cid: cid.clone(),
+            mirror_grant_ref: "",
+            payment_receipt_ref: "",
+            latency_ms: 9,
+            announced_epoch: 1,
+        },
+        1798594141,
+    )).is_ok())
+
+    let rev_ld = match (try revoke_hosted_content(
+        mut leif_desk,
+        RevokeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            owner_sig_ref: "ed25519:sig:leif-desk-revoke-9988",
+            new_epoch: 2,
+            reason: "cross-node-revoke",
+        },
+        1798594145,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+
+    let rev_deb = match (try apply_revocation_tombstone(mut debian, rev_ld.tombstone, 1798594146)) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(rev_deb.ok)
+    assert(rev_deb.cascaded_mirrors == 1)
+
+    let deb_gone = try resolve_content(debian, cid)
+    assert(expect_dist_err(deb_gone, ContentDistError.ContentRevoked))
+}
+
+test "dist_16_direct_peer_filesystem_zero_upload_and_capability_read" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("direct-peer-fs-video:zero-upload")
+
+    let pub_r = match (try publish_hosted_content(
+        mut dist,
+        PublishContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            origin_node_did: "did:ce:4b491e1f42b6ef3c",
+            origin_node_name: "leif-desk",
+            origin_ce_uri: "",
+            title: "Direct Peer FS Video (Zero Upload)",
+            mime_type: "video/mp4",
+            byte_len: 88123456,
+            scope: "OrgInternal",
+            redistribution_policy: RedistributionPolicy.AllowAttenuatedMirror,
+            hosting_mode: ContentHostingMode.DirectPeerFilesystem,
+            peer_fs_mount_id: "mount:leif-desk:media",
+            relative_path: "social-blitz/hero-loop-16x9.mp4",
+            required_cap: "trana:content.read:hero-loop",
+            origin_latency_ms: 15,
+        },
+        1798594150,
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(pub_r.ok)
+    assert(pub_r.origin.zero_upload)
+    assert(pub_r.origin.hosting_mode == ContentHostingMode.DirectPeerFilesystem)
+    assert(pub_r.origin.origin_ce_uri == "ce://peer-fs@4b491e1f42b6ef3c/mount:leif-desk:media/social-blitz/hero-loop-16x9.mp4")
+
+    let denied = try authorize_direct_fs_read(
+        dist,
+        DirectFsReadReq {
+            grant_id: "",
+            cid: cid.clone(),
+            requester_did: "did:ce:a485ec37de010001",
+            presented_cap_grant: "",
+            presented_caps: [],
+        },
+    )
+    assert(expect_dist_err(denied, ContentDistError.MissingContentCapability))
+
+    let escalated = try authorize_direct_fs_read(
+        dist,
+        DirectFsReadReq {
+            grant_id: "",
+            cid: cid.clone(),
+            requester_did: "did:ce:a485ec37de010001",
+            presented_cap_grant: "ed25519:grant:trana:content.read:admin",
+            presented_caps: ["trana:content.read:hero-loop"],
+        },
+    )
+    assert(expect_dist_err(escalated, ContentDistError.MissingContentCapability))
+
+    let auth_ok = match (try authorize_direct_fs_read(
+        dist,
+        DirectFsReadReq {
+            grant_id: "",
+            cid: cid.clone(),
+            requester_did: "did:ce:a485ec37de010001",
+            presented_cap_grant: "ed25519:grant:trana:content.read:hero-loop:peer-debian",
+            presented_caps: ["trana:content.read:hero-loop"],
+        },
+    )) {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert(false)
+            return
+        },
+    }
+    assert(auth_ok.ok && auth_ok.authorized && auth_ok.zero_upload)
+    assert(auth_ok.transport == "ce-scale-pqc-direct-peer-fs")
+    assert(auth_ok.peer_fs_mount_id == "mount:leif-desk:media")
+    assert(auth_ok.relative_path == "social-blitz/hero-loop-16x9.mp4")
+    assert(auth_ok.ocean_viewer_uri == "ce://ocean/cid/$cid")
+
+    assert((try revoke_hosted_content(
+        mut dist,
+        RevokeContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            issuer_did: "did:ce:4b491e1f42b6ef3c",
+            owner_sig_ref: "ed25519:sig:owner-revoke-direct-fs",
+            new_epoch: 2,
+            reason: "unshared-from-peer-fs",
+        },
+        1798594155,
+    )).is_ok())
+
+    let revoked_read = try authorize_direct_fs_read(
+        dist,
+        DirectFsReadReq {
+            grant_id: "",
+            cid: cid,
+            requester_did: "did:ce:a485ec37de010001",
+            presented_cap_grant: "ed25519:grant:trana:content.read:hero-loop:peer-debian",
+            presented_caps: ["trana:content.read:hero-loop"],
+        },
+    )
+    assert(expect_dist_err(revoked_read, ContentDistError.ContentRevoked))
+}
+
+test "dist_17_direct_peer_filesystem_rejects_traversal_and_secrets_in_mount_and_relpath" {
+    let dist = empty_content_distribution()
+    let cid = compute_content_blake3_cid("bad-direct-fs")
+
+    let trav = try publish_hosted_content(
+        mut dist,
+        PublishContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            origin_node_did: "did:ce:4b491e1f42b6ef3c",
+            origin_node_name: "leif-desk",
+            origin_ce_uri: "",
+            title: "Escape Attempt",
+            mime_type: "text/plain",
+            byte_len: 100,
+            scope: "Private",
+            redistribution_policy: RedistributionPolicy.OriginOnly,
+            hosting_mode: ContentHostingMode.DirectPeerFilesystem,
+            peer_fs_mount_id: "mount:leif-desk:media",
+            relative_path: "../../etc/shadow",
+            required_cap: "trana:content.read:escape",
+            origin_latency_ms: 10,
+        },
+        1798594160,
+    )
+    assert(expect_dist_err(trav, ContentDistError.PathTraversalDenied))
+
+    let bad_mount = try publish_hosted_content(
+        mut dist,
+        PublishContentReq {
+            grant_id: "",
+            cid: cid.clone(),
+            origin_node_did: "did:ce:4b491e1f42b6ef3c",
+            origin_node_name: "leif-desk",
+            origin_ce_uri: "",
+            title: "Raw Path Mount",
+            mime_type: "text/plain",
+            byte_len: 100,
+            scope: "Private",
+            redistribution_policy: RedistributionPolicy.OriginOnly,
+            hosting_mode: ContentHostingMode.DirectPeerFilesystem,
+            peer_fs_mount_id: "/Users/leif/.ssh",
+            relative_path: "id_ed25519",
+            required_cap: "trana:content.read:ssh",
+            origin_latency_ms: 10,
+        },
+        1798594161,
+    )
+    assert(expect_dist_err(bad_mount, ContentDistError.InvalidMountId))
+
+    let sec_path = try publish_hosted_content(
+        mut dist,
+        PublishContentReq {
+            grant_id: "",
+            cid: cid,
+            origin_node_did: "did:ce:4b491e1f42b6ef3c",
+            origin_node_name: "leif-desk",
+            origin_ce_uri: "",
+            title: "Secret Path",
+            mime_type: "text/plain",
+            byte_len: 100,
+            scope: "Private",
+            redistribution_policy: RedistributionPolicy.OriginOnly,
+            hosting_mode: ContentHostingMode.DirectPeerFilesystem,
+            peer_fs_mount_id: "mount:leif-desk:docs",
+            relative_path: "keys/ghp_secret123456.txt",
+            required_cap: "trana:content.read:doc",
+            origin_latency_ms: 10,
+        },
+        1798594162,
+    )
+    assert(expect_dist_err(sec_path, ContentDistError.SecretRejected))
+}
+
+test "dist_18_http_api_publish_mirror_resolve_failover_and_revoke_410" {
+    let ns = seed_full_node("debian", "ce-net-main", 1798594200)
+    let cid = compute_content_blake3_cid("http-hero-loop-16x9.mp4")
+
+    let pub_body = "{\"cid\":\"$cid\",\"origin_node_did\":\"did:ce:4b491e1f42b6ef3c\",\"origin_node_name\":\"leif-desk\",\"origin_ce_uri\":\"ce://social-blitz@4b491e1f42b6ef3c/media/hero-loop-16x9.mp4\",\"title\":\"Hero Loop 16x9\",\"mime_type\":\"video/mp4\",\"byte_len\":4200000,\"scope\":\"Public\",\"redistribution_policy\":\"AllowOpenMirror\",\"origin_latency_ms\":35}"
+    let pub_req = "POST /api/content/publish HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n$pub_body"
+    let pub_resp = dispatch_http_for_test(mut ns, pub_req, 1798594201)
+    assert(pub_resp.contains("HTTP/1.1 200 OK"))
+    assert(pub_resp.contains("\"ok\":true"))
+    assert(pub_resp.contains("TRANA-DIST-CONTENT-1.0"))
+
+    let mir_body = "{\"cid\":\"$cid\",\"mirror_node_did\":\"did:ce:a485ec37de010001\",\"mirror_node_name\":\"debian\",\"mirror_ce_uri\":\"ce://social-blitz@a485ec37de010001/media/hero-loop-16x9.mp4\",\"verified_blake3_cid\":\"$cid\",\"latency_ms\":11,\"announced_epoch\":1}"
+    let mir_req = "POST /api/content/mirror HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n$mir_body"
+    let mir_resp = dispatch_http_for_test(mut ns, mir_req, 1798594202)
+    assert(mir_resp.contains("HTTP/1.1 200 OK"))
+    assert(mir_resp.contains("\"active_mirrors_for_cid\":1"))
+
+    let res_resp = dispatch_http_for_test(mut ns, "GET /api/content/resolve?cid=$cid HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594203)
+    assert(res_resp.contains("HTTP/1.1 200 OK"))
+    assert(res_resp.contains("\"node_name\":\"leif-desk\""))
+    assert(res_resp.contains("\"node_name\":\"debian\""))
+
+    let h_body = "{\"cid\":\"$cid\",\"target_node_did\":\"did:ce:4b491e1f42b6ef3c\",\"healthy\":false,\"latency_ms\":9999}"
+    let h_resp = dispatch_http_for_test(mut ns, "POST /api/content/health HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n$h_body", 1798594204)
+    assert(h_resp.contains("HTTP/1.1 200 OK"))
+
+    let fo_resp = dispatch_http_for_test(mut ns, "GET /api/content/resolve?cid=$cid HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594205)
+    assert(fo_resp.contains("HTTP/1.1 200 OK"))
+    assert(fo_resp.contains("\"failover_used\":true"))
+    assert(fo_resp.contains("\"role\":\"mirror\""))
+
+    let rev_body = "{\"cid\":\"$cid\",\"issuer_did\":\"did:ce:4b491e1f42b6ef3c\",\"owner_sig_ref\":\"ed25519:sig:owner-live-revoke-01\",\"new_epoch\":2,\"reason\":\"e2e-revoke-test\"}"
+    let rev_resp = dispatch_http_for_test(mut ns, "POST /api/content/revoke HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n$rev_body", 1798594206)
+    assert(rev_resp.contains("HTTP/1.1 200 OK"))
+    assert(rev_resp.contains("\"cascaded_mirrors\":1"))
+
+    let gone_resp = dispatch_http_for_test(mut ns, "GET /api/content/resolve?cid=$cid HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594207)
+    assert(gone_resp.contains("HTTP/1.1 410 Gone"))
+    assert(gone_resp.contains("\"error\":\"ContentRevoked\""))
+
+    let cat_resp = dispatch_http_for_test(mut ns, "GET /api/content/catalog HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594208)
+    assert(cat_resp.contains("HTTP/1.1 200 OK"))
+    assert(cat_resp.contains("\"ocean_viewer_compatible\":true"))
+    assert(cat_resp.contains("\"revoked_tombstone_count\":1"))
+}
+
+test "dist_19_http_api_fail_closed_security_direct_read_and_passkey_403" {
+    let ns = seed_full_node("debian", "ce-net-main", 1798594300)
+    let cid = compute_content_blake3_cid("http-sec-video")
+    let bad_cid = compute_content_blake3_cid("http-sec-tampered")
+
+    let anon_pub = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/publish HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"origin_node_did\":\"did:ce:4b491e1f42b6ef3c\",\"origin_ce_uri\":\"ce://social-blitz/v.mp4\",\"title\":\"Anon\",\"byte_len\":100,\"redistribution_policy\":\"AllowOpenMirror\"}",
+        1798594301,
+    )
+    assert(anon_pub.contains("HTTP/1.1 401 Unauthorized"))
+    assert(anon_pub.contains("\"error\":\"MissingGrant\""))
+
+    let ok_pub = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/publish HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"origin_node_did\":\"did:ce:4b491e1f42b6ef3c\",\"origin_node_name\":\"leif-desk\",\"title\":\"Private Peer Video\",\"mime_type\":\"video/mp4\",\"byte_len\":99999,\"scope\":\"Private\",\"redistribution_policy\":\"AllowOpenMirror\",\"hosting_mode\":\"DirectPeerFilesystem\",\"peer_fs_mount_id\":\"mount:leif-desk:private\",\"relative_path\":\"clips/secret-demo.mp4\",\"required_cap\":\"trana:content.read:clip1\"}",
+        1798594302,
+    )
+    assert(ok_pub.contains("HTTP/1.1 200 OK"))
+    assert(ok_pub.contains("\"zero_upload\":true"))
+
+    let anon_res = dispatch_http_for_test(mut ns, "GET /api/content/resolve?cid=$cid HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594303)
+    assert(anon_res.contains("HTTP/1.1 401 Unauthorized"))
+    assert(anon_res.contains("\"error\":\"MissingGrant\""))
+
+    let dr_deny = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/direct-read HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"requester_did\":\"did:ce:a485ec37de010001\"}",
+        1798594304,
+    )
+    assert(dr_deny.contains("HTTP/1.1 403 Forbidden"))
+    assert(dr_deny.contains("\"error\":\"MissingContentCapability\""))
+
+    let dr_ok = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/direct-read HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"requester_did\":\"did:ce:a485ec37de010001\",\"presented_cap_grant\":\"ed25519:grant:trana:content.read:clip1:peer\",\"presented_caps\":[\"trana:content.read:clip1\"]}",
+        1798594305,
+    )
+    assert(dr_ok.contains("HTTP/1.1 200 OK"))
+    assert(dr_ok.contains("\"transport\":\"ce-scale-pqc-direct-peer-fs\""))
+
+    let tam_mir = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/mirror HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"mirror_node_did\":\"did:ce:a485ec37de010001\",\"mirror_ce_uri\":\"ce://social-blitz/v.mp4\",\"verified_blake3_cid\":\"$bad_cid\"}",
+        1798594306,
+    )
+    assert(tam_mir.contains("HTTP/1.1 400 Bad Request"))
+    assert(tam_mir.contains("\"error\":\"MirrorDigestMismatch\""))
+
+    let bad_rev = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/revoke HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"issuer_did\":\"did:ce:0000111122223333\",\"owner_sig_ref\":\"ed25519:sig:fake-sig-99999\"}",
+        1798594307,
+    )
+    assert(bad_rev.contains("HTTP/1.1 403 Forbidden"))
+    assert(bad_rev.contains("\"error\":\"UnauthorizedRevoker\""))
+
+    let bad_purge = dispatch_http_for_test(
+        mut ns,
+        "POST /api/content/purge HTTP/1.1\r\nHost: localhost\r\nX-Trana-Grant: g-root-cenet\r\nContent-Type: application/json\r\n\r\n{\"cid\":\"$cid\",\"issuer_did\":\"did:ce:4b491e1f42b6ef3c\",\"passkey_ref\":\"\"}",
+        1798594308,
+    )
+    assert(bad_purge.contains("HTTP/1.1 403 Forbidden"))
+    assert(bad_purge.contains("\"error\":\"PasskeyRequiredPermanentDelete\""))
+    assert(bad_purge.contains("\"approve_uri\":\"ce://approve\""))
+}
+
+test "dist_20_well_known_capability_and_v26_to_v27_zero_loss_migration" {
+    let ns = seed_full_node("debian", "ce-net-main", 1798594400)
+    let wk = dispatch_http_for_test(mut ns, "GET /.well-known/ce-capability.json HTTP/1.1\r\nHost: localhost\r\n\r\n", 1798594401)
+    assert(wk.contains("HTTP/1.1 200 OK"))
+    assert(wk.contains("TRANA-DIST-CONTENT-1.0"))
+    assert(wk.contains("\"direct_peer_fs\":true"))
+    assert(wk.contains("\"ocean_viewer_catalog\":\"/api/content/catalog\""))
+
+    let encoded = std.json.encode(ns)
+    let migrated = decode_node_state_with_migration(encoded, "debian", "ce-net-main", 1798594405)
+    assert(migrated.core.version == "2.7.0")
+    assert(migrated.content_caps.providers.len() >= 5)
+    assert(migrated.content_dist.origins.len() >= 2)
+    assert(migrated.content_dist.mirrors.len() >= 2)
+}

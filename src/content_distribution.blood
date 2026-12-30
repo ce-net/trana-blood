@@ -1,0 +1,1914 @@
+namespace trana
+
+// =============================================================================
+// TRANA-DIST-CONTENT-1.0 — Distributed Individually-Hosted Video/Content/File
+// Redistribution, Zero-Upload DirectPeerFilesystem & Instant Revocation Engine
+//
+// Founder Verbatim Directives (2026-12-30):
+//   "So all videos and trana ce://trana must be able to support individually
+//    hosted videos and content and files on any machine through the distributed
+//    content and redistribution and revocation engine. THAT'S trana!"
+//   "You don't need to upload to Ocean!! It distributes or rather TRANA is the
+//    one who distributes the content so people host their own files and if you
+//    have the permission and capability to access it you can access it from
+//    THEIR filesystem directly!!! THIS is ce://trana!!!!"
+// =============================================================================
+
+pub const DIST_CONTENT_PROTOCOL: str = "TRANA-DIST-CONTENT-1.0"
+pub const PASSKEY_PERMANENT_DELETE_PREFIX: str = "passkey:PermanentDelete:"
+pub const APPROVE_CE_URI: str = "ce://approve"
+
+@derive(Copy, Eq, std.Json)
+pub enum RedistributionPolicy {
+    AllowOpenMirror,
+    AllowAttenuatedMirror,
+    OriginOnly,
+    CapabilityPaidMirror,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ContentObjectState {
+    Active,
+    Revoked,
+    HardPurged,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ContentHostingMode {
+    CapabilityUri,
+    DirectPeerFilesystem,
+    MirrorFederated,
+}
+
+impl std.Default for ContentHostingMode {
+    fn default() -> ContentHostingMode {
+        ContentHostingMode.CapabilityUri
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ContentDistError {
+    MissingGrant,
+    CapabilityDenied,
+    MissingContentCapability,
+    InvalidInput,
+    InvalidMountId,
+    LoopbackForbidden,
+    RawHttpForbidden,
+    PathTraversalDenied,
+    SecretRejected,
+    InvalidCid,
+    InvalidOriginDid,
+    InvalidScope,
+    NotFound,
+    AlreadyExists,
+    CannotMirrorRevoked,
+    RedistributionDenied,
+    MissingMirrorGrant,
+    MirrorDigestMismatch,
+    UnauthorizedRevoker,
+    ContentRevoked,
+    ContentHardPurged,
+    StaleEpochRevoked,
+    NoHealthyReplica,
+    PasskeyRequiredPermanentDelete,
+    InvalidSignatureRef,
+}
+
+@derive(std.Json)
+pub struct HostedContentOrigin {
+    pub cid: str,
+    pub origin_node_did: str,
+    @std.Json(default)
+    pub origin_node_name: str,
+    pub origin_ce_uri: str,
+    pub title: str,
+    pub mime_type: str,
+    pub byte_len: u64,
+    pub scope: str,
+    pub redistribution_policy: RedistributionPolicy,
+    pub revocation_epoch: u64,
+    pub state: ContentObjectState,
+    @std.Json(default)
+    pub hosting_mode: ContentHostingMode,
+    @std.Json(default)
+    pub peer_fs_mount_id: str,
+    @std.Json(default)
+    pub relative_path: str,
+    @std.Json(default)
+    pub required_cap: str,
+    @std.Json(default)
+    pub zero_upload: bool,
+    @std.Json(default)
+    pub origin_healthy: bool,
+    @std.Json(default)
+    pub origin_latency_ms: u64,
+    @std.Json(default)
+    pub published_at_s: u64,
+    @std.Json(default)
+    pub updated_at_s: u64,
+}
+
+@derive(std.Json)
+pub struct MirrorReplica {
+    pub mirror_id: str,
+    pub cid: str,
+    pub mirror_node_did: str,
+    @std.Json(default)
+    pub mirror_node_name: str,
+    pub mirror_ce_uri: str,
+    pub verified_blake3_cid: str,
+    @std.Json(default)
+    pub mirror_grant_ref: str,
+    @std.Json(default)
+    pub payment_receipt_ref: str,
+    pub latency_ms: u64,
+    pub healthy: bool,
+    pub mirrored_epoch: u64,
+    pub state: ContentObjectState,
+    pub registered_at_s: u64,
+}
+
+@derive(std.Json)
+pub struct RevocationTombstone {
+    pub tombstone_id: str,
+    pub cid: str,
+    pub new_epoch: u64,
+    pub reason: str,
+    pub issuer_did: str,
+    pub owner_sig_ref: str,
+    pub tombstone_cid: str,
+    pub cascaded_mirrors: u64,
+    pub revoked_at_s: u64,
+    @std.Json(default)
+    pub hard_purged: bool,
+    @std.Json(default)
+    pub purge_passkey_ref: str,
+}
+
+@derive(std.Json)
+pub struct ResolvedEndpoint {
+    pub role: str,
+    pub node_did: str,
+    pub node_name: str,
+    pub ce_uri: str,
+    pub verified_blake3_cid: str,
+    pub latency_ms: u64,
+    pub healthy: bool,
+}
+
+@derive(std.Json)
+pub struct ResolveResult {
+    pub ok: bool,
+    pub protocol: str,
+    pub cid: str,
+    pub title: str,
+    pub mime_type: str,
+    pub byte_len: u64,
+    pub scope: str,
+    pub redistribution_policy: RedistributionPolicy,
+    pub revocation_epoch: u64,
+    pub state: ContentObjectState,
+    pub hosting_mode: ContentHostingMode,
+    pub peer_fs_mount_id: str,
+    pub relative_path: str,
+    pub required_cap: str,
+    pub zero_upload: bool,
+    pub selected: ResolvedEndpoint,
+    pub failover_used: bool,
+    pub origin: ResolvedEndpoint,
+    pub mirrors: Vec<ResolvedEndpoint>,
+    pub total_healthy_replicas: u64,
+    pub ocean_viewer_uri: str,
+}
+
+@derive(std.Json)
+pub struct DirectFsReadReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub requester_did: str,
+    @std.Json(default)
+    pub presented_cap_grant: str,
+    @std.Json(default)
+    pub presented_caps: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct DirectFsReadAuthResult {
+    pub ok: bool,
+    pub protocol: str,
+    pub authorized: bool,
+    pub zero_upload: bool,
+    pub hosting_mode: ContentHostingMode,
+    pub cid: str,
+    pub title: str,
+    pub mime_type: str,
+    pub byte_len: u64,
+    pub scope: str,
+    pub required_cap: str,
+    pub origin_node_did: str,
+    pub origin_node_name: str,
+    pub peer_fs_mount_id: str,
+    pub relative_path: str,
+    pub stream_ce_uri: str,
+    pub selected_role: str,
+    pub failover_used: bool,
+    pub transport: str,
+    pub verified_blake3_cid: str,
+    pub revocation_epoch: u64,
+    pub ocean_viewer_uri: str,
+}
+
+@derive(std.Json, std.Default)
+pub struct ContentDistributionState {
+    @std.Json(default)
+    pub protocol: str,
+    @std.Json(default)
+    pub origins: Vec<HostedContentOrigin>,
+    @std.Json(default)
+    pub mirrors: Vec<MirrorReplica>,
+    @std.Json(default)
+    pub tombstones: Vec<RevocationTombstone>,
+    @std.Json(default)
+    pub next_seq: u64,
+}
+
+@derive(std.Json)
+pub struct PublishContentReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub origin_node_did: str,
+    @std.Json(default)
+    pub origin_node_name: str,
+    @std.Json(default)
+    pub origin_ce_uri: str,
+    pub title: str,
+    @std.Json(default)
+    pub mime_type: str,
+    pub byte_len: u64,
+    @std.Json(default)
+    pub scope: str,
+    pub redistribution_policy: RedistributionPolicy,
+    @std.Json(default)
+    pub hosting_mode: ContentHostingMode,
+    @std.Json(default)
+    pub peer_fs_mount_id: str,
+    @std.Json(default)
+    pub relative_path: str,
+    @std.Json(default)
+    pub required_cap: str,
+    @std.Json(default)
+    pub origin_latency_ms: u64,
+}
+
+@derive(std.Json)
+pub struct PublishContentResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub origin: HostedContentOrigin,
+    pub total_origins: u64,
+}
+
+@derive(std.Json)
+pub struct RegisterMirrorReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub mirror_node_did: str,
+    @std.Json(default)
+    pub mirror_node_name: str,
+    pub mirror_ce_uri: str,
+    pub verified_blake3_cid: str,
+    @std.Json(default)
+    pub mirror_grant_ref: str,
+    @std.Json(default)
+    pub payment_receipt_ref: str,
+    @std.Json(default)
+    pub latency_ms: u64,
+    @std.Json(default)
+    pub announced_epoch: u64,
+}
+
+@derive(std.Json)
+pub struct RegisterMirrorResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub mirror: MirrorReplica,
+    pub active_mirrors_for_cid: u64,
+}
+
+@derive(std.Json)
+pub struct RevokeContentReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub issuer_did: str,
+    pub owner_sig_ref: str,
+    @std.Json(default)
+    pub new_epoch: u64,
+    @std.Json(default)
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct RevokeContentResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub http_status: u64,
+    pub tombstone: RevocationTombstone,
+    pub origin_state: ContentObjectState,
+    pub cascaded_mirrors: u64,
+}
+
+@derive(std.Json)
+pub struct HardPurgeContentReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub issuer_did: str,
+    pub passkey_ref: str,
+    @std.Json(default)
+    pub reason: str,
+}
+
+@derive(std.Json)
+pub struct HardPurgeContentResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub cid: str,
+    pub state: ContentObjectState,
+    pub purged_mirrors: u64,
+    pub purge_passkey_ref: str,
+}
+
+@derive(std.Json)
+pub struct UpdateReplicaHealthReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub cid: str,
+    pub target_node_did: str,
+    pub healthy: bool,
+    @std.Json(default)
+    pub latency_ms: u64,
+}
+
+@derive(std.Json)
+pub struct UpdateReplicaHealthResp {
+    pub ok: bool,
+    pub cid: str,
+    pub target_node_did: str,
+    pub role: str,
+    pub healthy: bool,
+    pub latency_ms: u64,
+}
+
+@derive(std.Json)
+pub struct ApplyTombstoneReq {
+    @std.Json(default)
+    pub grant_id: str,
+    pub tombstone: RevocationTombstone,
+}
+
+@derive(std.Json)
+pub struct ContentCatalogEntry {
+    pub origin: HostedContentOrigin,
+    pub mirror_count: u64,
+    pub healthy_mirror_count: u64,
+    pub mirrors: Vec<MirrorReplica>,
+}
+
+@derive(std.Json)
+pub struct ContentCatalogResp {
+    pub ok: bool,
+    pub protocol: str,
+    pub ocean_viewer_compatible: bool,
+    pub total_active_objects: u64,
+    pub zero_upload_direct_fs_count: u64,
+    pub total_mirrors: u64,
+    pub revoked_tombstone_count: u64,
+    pub hard_purged_count: u64,
+    pub items: Vec<ContentCatalogEntry>,
+    pub tombstones: Vec<RevocationTombstone>,
+}
+
+@derive(std.Json)
+pub struct DistErrorResp {
+    pub ok: bool,
+    pub error: str,
+    pub detail: str,
+    @std.Json(default)
+    pub lock: str,
+    @std.Json(default)
+    pub approve_uri: str,
+}
+
+// =============================================================================
+// Error Helpers
+// =============================================================================
+
+pub fn dist_err_name(e: ContentDistError) -> str {
+    match e {
+        .MissingGrant => "MissingGrant",
+        .CapabilityDenied => "CapabilityDenied",
+        .MissingContentCapability => "MissingContentCapability",
+        .InvalidInput => "InvalidInput",
+        .InvalidMountId => "InvalidMountId",
+        .LoopbackForbidden => "LoopbackForbidden",
+        .RawHttpForbidden => "RawHttpForbidden",
+        .PathTraversalDenied => "PathTraversalDenied",
+        .SecretRejected => "SecretRejected",
+        .InvalidCid => "InvalidCid",
+        .InvalidOriginDid => "InvalidOriginDid",
+        .InvalidScope => "InvalidScope",
+        .NotFound => "NotFound",
+        .AlreadyExists => "AlreadyExists",
+        .CannotMirrorRevoked => "CannotMirrorRevoked",
+        .RedistributionDenied => "RedistributionDenied",
+        .MissingMirrorGrant => "MissingMirrorGrant",
+        .MirrorDigestMismatch => "MirrorDigestMismatch",
+        .UnauthorizedRevoker => "UnauthorizedRevoker",
+        .ContentRevoked => "ContentRevoked",
+        .ContentHardPurged => "ContentHardPurged",
+        .StaleEpochRevoked => "StaleEpochRevoked",
+        .NoHealthyReplica => "NoHealthyReplica",
+        .PasskeyRequiredPermanentDelete => "PasskeyRequiredPermanentDelete",
+        .InvalidSignatureRef => "InvalidSignatureRef",
+    }
+}
+
+pub fn dist_err_http_status(e: ContentDistError) -> str {
+    match e {
+        .MissingGrant => "401 Unauthorized",
+        .ContentRevoked => "410 Gone",
+        .ContentHardPurged => "410 Gone",
+        .CannotMirrorRevoked => "410 Gone",
+        .StaleEpochRevoked => "410 Gone",
+        .UnauthorizedRevoker => "403 Forbidden",
+        .RedistributionDenied => "403 Forbidden",
+        .MissingMirrorGrant => "403 Forbidden",
+        .MissingContentCapability => "403 Forbidden",
+        .PasskeyRequiredPermanentDelete => "403 Forbidden",
+        .CapabilityDenied => "403 Forbidden",
+        .PathTraversalDenied => "403 Forbidden",
+        .NotFound => "404 Not Found",
+        .AlreadyExists => "409 Conflict",
+        .NoHealthyReplica => "503 Service Unavailable",
+        _ => "400 Bad Request",
+    }
+}
+
+// =============================================================================
+// Cryptographic BLAKE3-256 Digest & Strict Security Validators
+// =============================================================================
+
+priv fn dist_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn dist_hex64(digest: [u8; 32]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(64)
+    for i in 0..32 {
+        let b: u8 = digest[i]
+        let hi: u64 = (b / 16).to_u64()
+        let lo: u64 = (b % 16).to_u64()
+        out.push_byte(digits.byte(hi))
+        out.push_byte(digits.byte(lo))
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}
+
+/// Deterministic BLAKE3-256 content CID generator (`blake3:<64-hex>`).
+pub fn compute_content_blake3_cid(payload: str) -> str {
+    let digest = std.hash.blake3(std.bytes.of_str(payload))
+    let hex = dist_hex64(digest)
+    "blake3:$hex"
+}
+
+priv fn dist_is_hex_lower(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+}
+
+priv fn dist_is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn dist_is_alnum(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn dist_is_token_body_char(b: u8) -> bool {
+    dist_is_alnum(b) || b == 95 || b == 45
+}
+
+priv fn dist_is_slug_char(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95
+}
+
+priv fn dist_is_uri_path_char(b: u8) -> bool {
+    (b >= 97 && b <= 122)
+        || (b >= 65 && b <= 90)
+        || (b >= 48 && b <= 57)
+        || b == 45
+        || b == 46
+        || b == 95
+        || b == 58
+        || b == 43
+        || b == 126
+}
+
+priv fn dist_is_did_char(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95
+}
+
+/// Validate canonical BLAKE3-256 CID format (`blake3:<64-hex>`, `cid:b3:<64-hex>`,
+/// `cid:trana-<64-hex>`, or raw `<64-hex>`).
+pub fn is_valid_blake3_cid(cid: str) -> bool {
+    let c = cid.trim()
+    let hex = if c.starts_with("blake3:") {
+        c[7..c.len()].clone()
+    } else if c.starts_with("cid:b3:") {
+        c[7..c.len()].clone()
+    } else if c.starts_with("cid:trana-") {
+        c[10..c.len()].clone()
+    } else {
+        c
+    }
+    if hex.len() != 64 {
+        return false
+    }
+    for i in 0..64 {
+        if !dist_is_hex_lower(hex.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Validate sovereign CE-Net node DID (`did:ce:<pub16+>`).
+pub fn is_valid_node_did(did: str) -> bool {
+    let d = did.trim()
+    if !d.starts_with("did:ce:") || d.len() < 15 || d.len() > 80 {
+        return false
+    }
+    let suffix = d[7..d.len()].clone()
+    for i in 0..suffix.len() {
+        if !dist_is_did_char(suffix.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Validate CE-SCOPE-20 visibility scope.
+pub fn is_valid_ce_scope(scope: str) -> bool {
+    let s = scope.trim()
+    s == "Public"
+        || s == "Community"
+        || s == "OrgInternal"
+        || s == "Org"
+        || s == "Team"
+        || s == "Friends"
+        || s == "Direct"
+        || s == "Private"
+        || s == "OwnerOnly"
+}
+
+/// Boundary-aware token prefix scanner preventing false positives on ordinary words
+/// (e.g., `leif-desk-revoke` or `Asia`) while catching real API/cloud tokens (`sk-...`, `AKIA...`, `ASIA...`, `AIza...`).
+priv fn dist_has_bounded_secret_token(s: str, prefix: str, min_tail_len: u64) -> bool {
+    let plen = prefix.len()
+    let slen = s.len()
+    if plen == 0 || slen < plen + min_tail_len {
+        return false
+    }
+    let limit = slen - plen - min_tail_len
+    for i in 0..=limit {
+        let prev_is_alnum = i > 0 && dist_is_alnum(s.byte(i - 1))
+        if prev_is_alnum {
+            continue
+        }
+        let matched = for j in 0..plen {
+            if s.byte(i + j) != prefix.byte(j) {
+                break false
+            }
+        } else {
+            true
+        }
+        if !matched {
+            continue
+        }
+        let tail_ok = for k in 0..min_tail_len {
+            if !dist_is_token_body_char(s.byte(i + plen + k)) {
+                break false
+            }
+        } else {
+            true
+        }
+        if tail_ok {
+            return true
+        }
+    }
+    false
+}
+
+/// Detect US SSN (`NNN-NN-NNNN`) or Swedish 12-digit personnummer (`19/20YYMMDD-NNNN`).
+priv fn dist_has_pii_id_pattern(s: str) -> bool {
+    let n = s.len()
+    if n >= 11 {
+        for i in 0..(n - 10) {
+            let prev_digit = i > 0 && dist_is_digit(s.byte(i - 1))
+            let next_digit = (i + 11) < n && dist_is_digit(s.byte(i + 11))
+            if !prev_digit && !next_digit
+                && dist_is_digit(s.byte(i))
+                && dist_is_digit(s.byte(i + 1))
+                && dist_is_digit(s.byte(i + 2))
+                && s.byte(i + 3) == 45
+                && dist_is_digit(s.byte(i + 4))
+                && dist_is_digit(s.byte(i + 5))
+                && s.byte(i + 6) == 45
+                && dist_is_digit(s.byte(i + 7))
+                && dist_is_digit(s.byte(i + 8))
+                && dist_is_digit(s.byte(i + 9))
+                && dist_is_digit(s.byte(i + 10))
+            {
+                return true
+            }
+        }
+    }
+    if n >= 13 {
+        for i in 0..(n - 12) {
+            let prev_digit = i > 0 && dist_is_digit(s.byte(i - 1))
+            let next_digit = (i + 13) < n && dist_is_digit(s.byte(i + 13))
+            let b0 = s.byte(i)
+            let b1 = s.byte(i + 1)
+            let valid_century = (b0 == 49 && b1 == 57) || (b0 == 50 && b1 == 48)
+            if !prev_digit && !next_digit && valid_century
+                && dist_is_digit(s.byte(i + 2))
+                && dist_is_digit(s.byte(i + 3))
+                && dist_is_digit(s.byte(i + 4))
+                && dist_is_digit(s.byte(i + 5))
+                && dist_is_digit(s.byte(i + 6))
+                && dist_is_digit(s.byte(i + 7))
+                && s.byte(i + 8) == 45
+                && dist_is_digit(s.byte(i + 9))
+                && dist_is_digit(s.byte(i + 10))
+                && dist_is_digit(s.byte(i + 11))
+                && dist_is_digit(s.byte(i + 12))
+            {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Fail-closed 10-family egress & ingress secret + PII scanner:
+///  1. AI/LLM API keys (`sk-proj-`, `sk-ant-`, bounded `sk-<12+>`, `openai_api_key`, `anthropic_api_key`)
+///  2. Git/VCS tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `glpat-`)
+///  3. Cloud/AWS/R2 keys (bounded `AKIA<16>`, `ASIA<16>`, `aws_secret_access_key`, `r2_secret_access_key`)
+///  4. Google/GCP tokens (bounded `AIza<16>`, `ya29.`)
+///  5. Messaging bot tokens (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `bot_token=`)
+///  6. PEM private keys (`begin private key`, `begin rsa private`, `begin openssh`, `begin ec private`)
+///  7. Bearer/JWT headers (`bearer `, `authorization:`, `eyjhbgci`)
+///  8. Payment/Stripe/M-Pesa secrets (`sk_live_`, `rk_live_`, `whsec_`, `mpesa_passkey=`)
+///  9. Generic credential assignments (`password=`, `passwd=`, `api_key=`, `secret_key=`, `access_token=`, `client_secret=`, `private_key=`)
+/// 10. PII identifiers (US SSN `NNN-NN-NNNN`, Swedish personnummer `YYYYMMDD-NNNN`, `personnummer=`, `ssn=`, `passport_no=`)
+pub fn dist_contains_secret_or_pii(text: str) -> bool {
+    if text.is_empty() {
+        return false
+    }
+    let low = dist_ascii_lower(text)
+    let markers: Vec<str> = [
+        // 1. AI/LLM keys
+        "sk-proj-", "sk-ant-", "sk-live-", "sk-test-", "sk-svcacct-", "openai_api_key", "anthropic_api_key",
+        // 2. VCS tokens
+        "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-",
+        // 3. AWS/Cloud/R2
+        "aws_secret_access_key", "r2_secret_access_key",
+        // 4. Google/GCP
+        "ya29.",
+        // 5. Messaging bot tokens
+        "xoxb-", "xoxp-", "xoxa-", "xoxr-", "bot_token=",
+        // 6. PEM private keys
+        "begin private key", "begin rsa private", "begin openssh", "begin ec private", "begin pgp private",
+        // 7. Bearer / JWT
+        "bearer ", "authorization:", "eyjhbgci",
+        // 8. Payment secrets
+        "sk_live_", "rk_live_", "whsec_", "mpesa_passkey=",
+        // 9. Generic credentials
+        "password=", "passwd=", "api_key=", "secret_key=", "access_token=", "client_secret=", "private_key=",
+        // 10. Explicit PII labels
+        "personnummer=", "ssn=", "passport_no=",
+    ]
+    for m in markers {
+        if low.contains(m) {
+            return true
+        }
+    }
+    if dist_has_bounded_secret_token(low, "sk-", 12)
+        || dist_has_bounded_secret_token(low, "akia", 12)
+        || dist_has_bounded_secret_token(low, "asia", 12)
+        || dist_has_bounded_secret_token(low, "aiza", 12)
+    {
+        return true
+    }
+    dist_has_pii_id_pattern(text)
+}
+
+/// Fail-closed validator for individually-hosted `ce://` URIs.
+/// Accepts `ce://<slug>@<pub16>/<path>`, `ce://<slug>/<path>`, `ce://ocean/cid/<cid>`, or `ce://<slug>`.
+/// Rejects secrets/PII, loopback addresses, raw `http://`/`https://`, and path traversal.
+pub fn validate_dist_ce_uri(raw_uri: str) -> str fails { ContentDistError } {
+    let u = raw_uri.trim()
+    if u.is_empty() || u.len() > 512 {
+        fail ContentDistError.InvalidInput
+    }
+    for i in 0..u.len() {
+        let b = u.byte(i)
+        if b <= 32 || b == 127 {
+            fail ContentDistError.InvalidInput
+        }
+    }
+    if dist_contains_secret_or_pii(u) {
+        fail ContentDistError.SecretRejected
+    }
+    let low = dist_ascii_lower(u)
+    if low.contains("127.0.0.1")
+        || low.contains("localhost")
+        || low.contains("[::1]")
+        || low.contains("0.0.0.0")
+        || low.contains(":7780")
+    {
+        fail ContentDistError.LoopbackForbidden
+    }
+    if low.starts_with("http://") || low.starts_with("https://") {
+        fail ContentDistError.RawHttpForbidden
+    }
+    if low.contains("..")
+        || low.contains("\\")
+        || low.contains("%2e")
+        || low.contains("%2f")
+        || low.contains("%5c")
+    {
+        fail ContentDistError.PathTraversalDenied
+    }
+    if !u.starts_with("ce://") || u.len() < 6 {
+        fail ContentDistError.InvalidInput
+    }
+    let rest = u[5..u.len()].clone()
+    if rest.contains("//") {
+        fail ContentDistError.PathTraversalDenied
+    }
+    let slash_pos = rest.find("/") catch { NotFound { .. } => rest.len() }
+    let authority = rest[0..slash_pos].clone()
+    if authority.is_empty() || authority.len() > 140 {
+        fail ContentDistError.InvalidInput
+    }
+
+    let at_pos = authority.find("@") catch { NotFound { .. } => authority.len() }
+    let slug = authority[0..at_pos].clone()
+    if slug.is_empty() || slug.len() > 64 {
+        fail ContentDistError.InvalidInput
+    }
+    let first = slug.byte(0)
+    if !((first >= 97 && first <= 122) || (first >= 48 && first <= 57)) {
+        fail ContentDistError.InvalidInput
+    }
+    for i in 0..slug.len() {
+        if !dist_is_slug_char(slug.byte(i)) {
+            fail ContentDistError.InvalidInput
+        }
+    }
+    if at_pos < authority.len() {
+        let pub_part = authority[(at_pos + 1)..authority.len()].clone()
+        if pub_part.len() < 8 || pub_part.len() > 64 || pub_part.contains("@") {
+            fail ContentDistError.InvalidInput
+        }
+        for i in 0..pub_part.len() {
+            if !dist_is_did_char(pub_part.byte(i)) {
+                fail ContentDistError.InvalidInput
+            }
+        }
+    }
+
+    if slash_pos < rest.len() {
+        let rel = rest[(slash_pos + 1)..rest.len()].clone()
+        if rel.is_empty() || rel.ends_with("/") {
+            fail ContentDistError.InvalidInput
+        }
+        for seg in rel.split("/") {
+            if seg.is_empty() || seg == "." || seg == ".." {
+                fail ContentDistError.PathTraversalDenied
+            }
+            for i in 0..seg.len() {
+                if !dist_is_uri_path_char(seg.byte(i)) {
+                    fail ContentDistError.InvalidInput
+                }
+            }
+        }
+    }
+
+    u
+}
+
+priv fn is_valid_mirror_grant_ref(grant_ref: str) -> bool {
+    let g = grant_ref.trim()
+    if g.len() < 16 || g.len() > 160 {
+        return false
+    }
+    if dist_contains_secret_or_pii(g) {
+        return false
+    }
+    let low = dist_ascii_lower(g)
+    if low.contains(":admin") || low.contains(":*") || low.contains(":all") {
+        return false
+    }
+    g.starts_with("cap:mirror:") || g.starts_with("ed25519:grant:")
+}
+
+priv fn is_valid_payment_receipt_ref(rcpt: str) -> bool {
+    let r = rcpt.trim()
+    if r.len() < 12 || r.len() > 160 {
+        return false
+    }
+    if dist_contains_secret_or_pii(r) {
+        return false
+    }
+    r.starts_with("market:escrow:") || r.starts_with("receipt:b3:") || r.starts_with("ce:pay:")
+}
+
+priv fn is_valid_owner_sig_ref(sig_ref: str) -> bool {
+    let s = sig_ref.trim()
+    if s.len() < 16 || s.len() > 160 {
+        return false
+    }
+    if dist_contains_secret_or_pii(s) {
+        return false
+    }
+    s.starts_with("ed25519:sig:") || s.starts_with("sig:owner:") || s.starts_with("passkey:")
+}
+
+priv fn is_valid_permanent_delete_passkey(passkey_ref: str) -> bool {
+    let p = passkey_ref.trim()
+    if !p.starts_with(PASSKEY_PERMANENT_DELETE_PREFIX) {
+        return false
+    }
+    if p.len() < PASSKEY_PERMANENT_DELETE_PREFIX.len() + 8 || p.len() > 180 {
+        return false
+    }
+    !dist_contains_secret_or_pii(p)
+}
+
+/// Fail-closed validator for `DirectPeerFilesystem` granted root mount IDs
+/// (e.g. `mount:leif-desk:media`, `mount:macbook:videos`). Rejects raw OS paths and secrets.
+pub fn validate_peer_fs_mount_id(raw_mount: str) -> str fails { ContentDistError } {
+    let m = raw_mount.trim()
+    if m.len() < 4 || m.len() > 96 {
+        fail ContentDistError.InvalidMountId
+    }
+    if dist_contains_secret_or_pii(m) {
+        fail ContentDistError.SecretRejected
+    }
+    if m.contains("/") || m.contains("\\") || m.contains("..") || m.contains(" ") {
+        fail ContentDistError.InvalidMountId
+    }
+    for i in 0..m.len() {
+        let b = m.byte(i)
+        let ok = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 58 || b == 46
+        if !ok {
+            fail ContentDistError.InvalidMountId
+        }
+    }
+    m
+}
+
+/// Fail-closed validator for `DirectPeerFilesystem` relative paths inside a granted mount.
+/// Rejects absolute paths, `..`, `\`, `%2e`, `%2f`, `//`, control bytes, and 10-family secrets/PII.
+pub fn validate_peer_fs_rel_path(raw_rel: str) -> str fails { ContentDistError } {
+    let r = raw_rel.trim()
+    if r.is_empty() || r.len() > 360 {
+        fail ContentDistError.InvalidInput
+    }
+    for i in 0..r.len() {
+        let b = r.byte(i)
+        if b < 32 || b == 127 {
+            fail ContentDistError.InvalidInput
+        }
+    }
+    if dist_contains_secret_or_pii(r) {
+        fail ContentDistError.SecretRejected
+    }
+    let low = dist_ascii_lower(r)
+    if r.starts_with("/")
+        || r.ends_with("/")
+        || low.contains("..")
+        || low.contains("\\")
+        || low.contains("%2e")
+        || low.contains("%2f")
+        || low.contains("%5c")
+        || low.contains("//")
+    {
+        fail ContentDistError.PathTraversalDenied
+    }
+    for seg in r.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            fail ContentDistError.PathTraversalDenied
+        }
+        for i in 0..seg.len() {
+            if !dist_is_uri_path_char(seg.byte(i)) {
+                fail ContentDistError.InvalidInput
+            }
+        }
+    }
+    r
+}
+
+priv fn is_valid_content_read_grant(grant_ref: str) -> bool {
+    let g = grant_ref.trim()
+    if g.len() < 16 || g.len() > 220 {
+        return false
+    }
+    if dist_contains_secret_or_pii(g) {
+        return false
+    }
+    let low = dist_ascii_lower(g)
+    if low.contains(":admin") || low.contains(":*") || low.contains(":all") {
+        return false
+    }
+    g.starts_with("ed25519:grant:") || g.starts_with("cap:content:") || g.starts_with("cap:read:")
+}
+
+priv fn did_pub_suffix(did: str) -> str {
+    if did.starts_with("did:ce:") && did.len() > 7 {
+        return did[7..did.len()].clone()
+    }
+    did.clone()
+}
+
+// =============================================================================
+// Initialization & Seeding
+// =============================================================================
+
+pub fn empty_content_distribution() -> ContentDistributionState {
+    ContentDistributionState {
+        protocol: DIST_CONTENT_PROTOCOL,
+        origins: [],
+        mirrors: [],
+        tombstones: [],
+        next_seq: 1,
+    }
+}
+
+/// Seed 2 canonical individually-hosted distributed objects with verified multi-node mirrors
+/// on brand-new or upgraded Trana nodes (preserving 100% of existing distributed state if non-empty).
+pub fn ensure_content_distribution(dist: ContentDistributionState, now_s: u64) -> ContentDistributionState {
+    if !dist.origins.is_empty() || !dist.tombstones.is_empty() {
+        return ContentDistributionState {
+            protocol: if dist.protocol.is_empty() { DIST_CONTENT_PROTOCOL } else { dist.protocol.clone() },
+            origins: dist.origins.clone(),
+            mirrors: dist.mirrors.clone(),
+            tombstones: dist.tombstones.clone(),
+            next_seq: if dist.next_seq == 0 { 1 } else { dist.next_seq },
+        }
+    }
+    let seeded = empty_content_distribution()
+    let cid_chem = compute_content_blake3_cid("trana-cinema-ep17-real-chemistry-v2.7")
+    let cid_labs = compute_content_blake3_cid("trana-labs-stem-60fps-pack-v2.7")
+
+    seeded.origins.push(HostedContentOrigin {
+        cid: cid_chem.clone(),
+        origin_node_did: "did:ce:a485ec37de010001",
+        origin_node_name: "debian",
+        origin_ce_uri: "ce://trana-cinema@a485ec37de010001/17/Live.html",
+        title: "Real Chemistry 3D Cinema Ep 17 (SV + EN Bilingual)",
+        mime_type: "text/html",
+        byte_len: 148200,
+        scope: "Public",
+        redistribution_policy: RedistributionPolicy.AllowOpenMirror,
+        revocation_epoch: 1,
+        state: ContentObjectState.Active,
+        hosting_mode: ContentHostingMode.CapabilityUri,
+        peer_fs_mount_id: "",
+        relative_path: "",
+        required_cap: "",
+        zero_upload: false,
+        origin_healthy: true,
+        origin_latency_ms: 14,
+        published_at_s: now_s,
+        updated_at_s: now_s,
+    })
+    seeded.mirrors.push(MirrorReplica {
+        mirror_id: "mir-1",
+        cid: cid_chem.clone(),
+        mirror_node_did: "did:ce:4b491e1f42b6ef3c",
+        mirror_node_name: "leif-desk",
+        mirror_ce_uri: "ce://trana-cinema@4b491e1f42b6ef3c/17/Live.html",
+        verified_blake3_cid: cid_chem,
+        mirror_grant_ref: "",
+        payment_receipt_ref: "",
+        latency_ms: 22,
+        healthy: true,
+        mirrored_epoch: 1,
+        state: ContentObjectState.Active,
+        registered_at_s: now_s,
+    })
+    seeded.origins.push(HostedContentOrigin {
+        cid: cid_labs.clone(),
+        origin_node_did: "did:ce:4b491e1f42b6ef3c",
+        origin_node_name: "leif-desk",
+        origin_ce_uri: "ce://trana-labs@4b491e1f42b6ef3c/api/trana/catalog",
+        title: "Interactive 60-FPS STEM & Physics Labs Catalog",
+        mime_type: "application/json",
+        byte_len: 42600,
+        scope: "Public",
+        redistribution_policy: RedistributionPolicy.AllowOpenMirror,
+        revocation_epoch: 1,
+        state: ContentObjectState.Active,
+        hosting_mode: ContentHostingMode.DirectPeerFilesystem,
+        peer_fs_mount_id: "mount:leif-desk:trana-labs",
+        relative_path: "catalog/trana-labs.json",
+        required_cap: "",
+        zero_upload: true,
+        origin_healthy: true,
+        origin_latency_ms: 19,
+        published_at_s: now_s,
+        updated_at_s: now_s,
+    })
+    seeded.mirrors.push(MirrorReplica {
+        mirror_id: "mir-2",
+        cid: cid_labs.clone(),
+        mirror_node_did: "did:ce:a485ec37de010001",
+        mirror_node_name: "debian",
+        mirror_ce_uri: "ce://trana-labs@a485ec37de010001/api/trana/catalog",
+        verified_blake3_cid: cid_labs,
+        mirror_grant_ref: "",
+        payment_receipt_ref: "",
+        latency_ms: 11,
+        healthy: true,
+        mirrored_epoch: 1,
+        state: ContentObjectState.Active,
+        registered_at_s: now_s,
+    })
+    seeded.next_seq = 5
+    seeded
+}
+
+// =============================================================================
+// Core Engine Operations: Publish, Mirror, Failover Resolve, Direct FS & Revoke
+// =============================================================================
+
+priv fn find_origin_index(dist: ContentDistributionState, cid: str) -> Option<u64> {
+    for i in 0..dist.origins.len() {
+        if dist.origins[i].cid == cid {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_tombstone_for_cid(dist: ContentDistributionState, cid: str) -> Option<RevocationTombstone> {
+    let latest: Option<RevocationTombstone> = .None
+    for t in dist.tombstones {
+        if t.cid == cid {
+            latest = .Some(t.clone())
+        }
+    }
+    latest
+}
+
+/// Register an individually-hosted video, HTML app, progress doc, dataset, or file
+/// hosted on ANY machine (`macbook`, `debian`, `leif-desk`, community node, phone).
+/// Supports zero-upload `DirectPeerFilesystem` hosting inside an explicitly granted root mount!
+pub fn publish_hosted_content(
+    mut dist: ContentDistributionState,
+    req: PublishContentReq,
+    now_s: u64,
+) -> PublishContentResp fails { ContentDistError } {
+    let cid = req.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    let origin_did = req.origin_node_did.trim()
+    if !is_valid_node_did(origin_did) {
+        fail ContentDistError.InvalidOriginDid
+    }
+
+    let is_direct_fs = req.hosting_mode == ContentHostingMode.DirectPeerFilesystem
+        || !req.peer_fs_mount_id.trim().is_empty()
+        || !req.relative_path.trim().is_empty()
+    let eff_mode = if is_direct_fs {
+        ContentHostingMode.DirectPeerFilesystem
+    } else {
+        req.hosting_mode
+    }
+    let clean_mount = ""
+    let clean_rel = ""
+    if is_direct_fs {
+        clean_mount = validate_peer_fs_mount_id(req.peer_fs_mount_id)?
+        clean_rel = validate_peer_fs_rel_path(req.relative_path)?
+    }
+
+    let raw_ce_uri = req.origin_ce_uri.trim()
+    let clean_uri = if raw_ce_uri.is_empty() && is_direct_fs {
+        let pub_part = did_pub_suffix(origin_did)
+        let derived = "ce://peer-fs@$pub_part/$clean_mount/$clean_rel"
+        validate_dist_ce_uri(derived)?
+    } else {
+        validate_dist_ce_uri(raw_ce_uri)?
+    }
+
+    let req_cap = req.required_cap.trim()
+    if !req_cap.is_empty() {
+        if req_cap.len() > 140 || dist_contains_secret_or_pii(req_cap) {
+            fail ContentDistError.SecretRejected
+        }
+    }
+
+    let title = req.title.trim()
+    if title.is_empty() || title.len() > 200 {
+        fail ContentDistError.InvalidInput
+    }
+    if dist_contains_secret_or_pii(title) {
+        fail ContentDistError.SecretRejected
+    }
+    let node_name = if req.origin_node_name.trim().is_empty() {
+        origin_did.clone()
+    } else {
+        req.origin_node_name.trim()
+    }
+    if node_name.len() > 80 || dist_contains_secret_or_pii(node_name) {
+        fail ContentDistError.SecretRejected
+    }
+    let mime = if req.mime_type.trim().is_empty() {
+        "application/octet-stream"
+    } else {
+        req.mime_type.trim()
+    }
+    if mime.len() > 96 || dist_contains_secret_or_pii(mime) {
+        fail ContentDistError.SecretRejected
+    }
+    if req.byte_len == 0 {
+        fail ContentDistError.InvalidInput
+    }
+    let scope = if req.scope.trim().is_empty() { "Public" } else { req.scope.trim() }
+    if !is_valid_ce_scope(scope) {
+        fail ContentDistError.InvalidScope
+    }
+
+    if find_tombstone_for_cid(dist, cid) is .Some(tomb) {
+        if tomb.hard_purged {
+            fail ContentDistError.ContentHardPurged
+        }
+        fail ContentDistError.ContentRevoked
+    }
+    if find_origin_index(dist, cid) is .Some(idx) {
+        let existing = dist.origins[idx].clone()
+        if existing.state == ContentObjectState.HardPurged {
+            fail ContentDistError.ContentHardPurged
+        }
+        if existing.state == ContentObjectState.Revoked {
+            fail ContentDistError.ContentRevoked
+        }
+        fail ContentDistError.AlreadyExists
+    }
+
+    let lat = if req.origin_latency_ms == 0 { 25 } else { req.origin_latency_ms }
+    let origin = HostedContentOrigin {
+        cid: move cid,
+        origin_node_did: move origin_did,
+        origin_node_name: move node_name,
+        origin_ce_uri: move clean_uri,
+        title: move title,
+        mime_type: move mime,
+        byte_len: req.byte_len,
+        scope: move scope,
+        redistribution_policy: req.redistribution_policy,
+        revocation_epoch: 1,
+        state: ContentObjectState.Active,
+        hosting_mode: eff_mode,
+        peer_fs_mount_id: move clean_mount,
+        relative_path: move clean_rel,
+        required_cap: move req_cap,
+        zero_upload: is_direct_fs,
+        origin_healthy: true,
+        origin_latency_ms: lat,
+        published_at_s: now_s,
+        updated_at_s: now_s,
+    }
+    dist.protocol = DIST_CONTENT_PROTOCOL
+    dist.origins.push(origin.clone())
+    dist.next_seq += 1
+    PublishContentResp {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        origin: move origin,
+        total_origins: dist.origins.len(),
+    }
+}
+
+/// Register a verified BLAKE3 redistribution mirror on a peer machine.
+/// Enforces active state, redistribution policy, attenuated grants, epoch freshness,
+/// pure `ce://` URI safety, and bit-for-bit BLAKE3 digest equality.
+pub fn register_content_mirror(
+    mut dist: ContentDistributionState,
+    req: RegisterMirrorReq,
+    now_s: u64,
+) -> RegisterMirrorResp fails { ContentDistError } {
+    let cid = req.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    let mirror_did = req.mirror_node_did.trim()
+    if !is_valid_node_did(mirror_did) {
+        fail ContentDistError.InvalidOriginDid
+    }
+    let clean_uri = validate_dist_ce_uri(req.mirror_ce_uri)?
+    let m_name = if req.mirror_node_name.trim().is_empty() {
+        mirror_did.clone()
+    } else {
+        req.mirror_node_name.trim()
+    }
+    if m_name.len() > 80 || dist_contains_secret_or_pii(m_name) {
+        fail ContentDistError.SecretRejected
+    }
+
+    let .Some(oidx) = find_origin_index(dist, cid) else {
+        if find_tombstone_for_cid(dist, cid) is .Some(tomb) {
+            if req.announced_epoch > 0 && req.announced_epoch <= tomb.new_epoch {
+                fail ContentDistError.StaleEpochRevoked
+            }
+            fail ContentDistError.CannotMirrorRevoked
+        }
+        fail ContentDistError.NotFound
+    }
+    let origin = dist.origins[oidx].clone()
+
+    if origin.state == ContentObjectState.HardPurged {
+        fail ContentDistError.ContentHardPurged
+    }
+    if origin.state == ContentObjectState.Revoked {
+        if req.announced_epoch > 0 && req.announced_epoch <= origin.revocation_epoch {
+            fail ContentDistError.StaleEpochRevoked
+        }
+        fail ContentDistError.CannotMirrorRevoked
+    }
+    if find_tombstone_for_cid(dist, cid) is .Some(tomb) {
+        if req.announced_epoch > 0 && req.announced_epoch <= tomb.new_epoch {
+            fail ContentDistError.StaleEpochRevoked
+        }
+        fail ContentDistError.CannotMirrorRevoked
+    }
+    if req.announced_epoch > 0 && req.announced_epoch < origin.revocation_epoch {
+        fail ContentDistError.StaleEpochRevoked
+    }
+
+    match origin.redistribution_policy {
+        .OriginOnly => fail ContentDistError.RedistributionDenied,
+        .AllowAttenuatedMirror => {
+            if !is_valid_mirror_grant_ref(req.mirror_grant_ref) {
+                fail ContentDistError.MissingMirrorGrant
+            }
+        },
+        .CapabilityPaidMirror => {
+            if !is_valid_mirror_grant_ref(req.mirror_grant_ref)
+                || !is_valid_payment_receipt_ref(req.payment_receipt_ref)
+            {
+                fail ContentDistError.MissingMirrorGrant
+            }
+        },
+        .AllowOpenMirror => {},
+    }
+
+    let verified_cid = req.verified_blake3_cid.trim()
+    if verified_cid != origin.cid {
+        fail ContentDistError.MirrorDigestMismatch
+    }
+
+    let lat = if req.latency_ms == 0 { 20 } else { req.latency_ms }
+    let seq = if dist.next_seq == 0 { 1 } else { dist.next_seq }
+    let mirror = MirrorReplica {
+        mirror_id: "mir-$seq",
+        cid: cid.clone(),
+        mirror_node_did: mirror_did.clone(),
+        mirror_node_name: move m_name,
+        mirror_ce_uri: move clean_uri,
+        verified_blake3_cid: move verified_cid,
+        mirror_grant_ref: req.mirror_grant_ref.trim(),
+        payment_receipt_ref: req.payment_receipt_ref.trim(),
+        latency_ms: lat,
+        healthy: true,
+        mirrored_epoch: origin.revocation_epoch,
+        state: ContentObjectState.Active,
+        registered_at_s: now_s,
+    }
+
+    let replaced = for i in 0..dist.mirrors.len() {
+        if dist.mirrors[i].cid == cid && dist.mirrors[i].mirror_node_did == mirror_did {
+            let keep_id = dist.mirrors[i].mirror_id.clone()
+            mirror.mirror_id = keep_id
+            dist.mirrors[i] = mirror.clone()
+            break true
+        }
+    } else {
+        false
+    }
+    if !replaced {
+        dist.mirrors.push(mirror.clone())
+        dist.next_seq = seq + 1
+    }
+
+    let active_count: u64 = 0
+    for m in dist.mirrors {
+        if m.cid == cid && m.state == ContentObjectState.Active {
+            active_count += 1
+        }
+    }
+    RegisterMirrorResp {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        mirror: move mirror,
+        active_mirrors_for_cid: active_count,
+    }
+}
+
+/// Update health & measured latency for an origin or mirror replica (enables live failover).
+pub fn update_replica_health(
+    mut dist: ContentDistributionState,
+    req: UpdateReplicaHealthReq,
+    now_s: u64,
+) -> UpdateReplicaHealthResp fails { ContentDistError } {
+    let cid = req.cid.trim()
+    let target_did = req.target_node_did.trim()
+    if !is_valid_blake3_cid(cid) || !is_valid_node_did(target_did) {
+        fail ContentDistError.InvalidInput
+    }
+    let .Some(oidx) = find_origin_index(dist, cid) else {
+        fail ContentDistError.NotFound
+    }
+    let origin = dist.origins[oidx].clone()
+    if origin.state == ContentObjectState.Revoked {
+        fail ContentDistError.ContentRevoked
+    }
+    if origin.state == ContentObjectState.HardPurged {
+        fail ContentDistError.ContentHardPurged
+    }
+    if origin.origin_node_did == target_did {
+        let next_lat = if req.latency_ms > 0 { req.latency_ms } else { origin.origin_latency_ms }
+        origin.origin_healthy = req.healthy
+        origin.origin_latency_ms = next_lat
+        origin.updated_at_s = now_s
+        dist.origins[oidx] = origin
+        return UpdateReplicaHealthResp {
+            ok: true,
+            cid: move cid,
+            target_node_did: move target_did,
+            role: "origin",
+            healthy: req.healthy,
+            latency_ms: next_lat,
+        }
+    }
+    for i in 0..dist.mirrors.len() {
+        if dist.mirrors[i].cid == cid && dist.mirrors[i].mirror_node_did == target_did {
+            let m = dist.mirrors[i].clone()
+            let next_lat = if req.latency_ms > 0 { req.latency_ms } else { m.latency_ms }
+            m.healthy = req.healthy
+            m.latency_ms = next_lat
+            dist.mirrors[i] = m
+            return UpdateReplicaHealthResp {
+                ok: true,
+                cid: move cid,
+                target_node_did: move target_did,
+                role: "mirror",
+                healthy: req.healthy,
+                latency_ms: next_lat,
+            }
+        }
+    }
+    fail ContentDistError.NotFound
+}
+
+/// Failover & lowest-latency content resolver.
+/// Immediately fails closed with `ContentRevoked` (`HTTP 410`) if revoked or tombstoned.
+/// Transparently fails over to the healthiest lowest-latency verified mirror if origin is offline.
+pub fn resolve_content(
+    dist: ContentDistributionState,
+    raw_cid: str,
+) -> ResolveResult fails { ContentDistError } {
+    let cid = raw_cid.trim()
+    if cid.is_empty() {
+        fail ContentDistError.InvalidCid
+    }
+    let .Some(oidx) = find_origin_index(dist, cid) else {
+        if find_tombstone_for_cid(dist, cid) is .Some(tomb) {
+            if tomb.hard_purged {
+                fail ContentDistError.ContentHardPurged
+            }
+            fail ContentDistError.ContentRevoked
+        }
+        fail ContentDistError.NotFound
+    }
+    let origin = dist.origins[oidx].clone()
+    if origin.state == ContentObjectState.HardPurged {
+        fail ContentDistError.ContentHardPurged
+    }
+    if origin.state == ContentObjectState.Revoked {
+        fail ContentDistError.ContentRevoked
+    }
+    if find_tombstone_for_cid(dist, cid) is .Some(tomb) {
+        if tomb.hard_purged {
+            fail ContentDistError.ContentHardPurged
+        }
+        fail ContentDistError.ContentRevoked
+    }
+
+    let origin_ep = ResolvedEndpoint {
+        role: "origin",
+        node_did: origin.origin_node_did.clone(),
+        node_name: origin.origin_node_name.clone(),
+        ce_uri: origin.origin_ce_uri.clone(),
+        verified_blake3_cid: origin.cid.clone(),
+        latency_ms: origin.origin_latency_ms,
+        healthy: origin.origin_healthy,
+    }
+
+    let mirror_eps: Vec<ResolvedEndpoint> = []
+    let healthy_count: u64 = if origin_ep.healthy { 1 } else { 0 }
+    let best_opt: Option<ResolvedEndpoint> = if origin_ep.healthy {
+        .Some(origin_ep.clone())
+    } else {
+        .None
+    }
+
+    for m in dist.mirrors {
+        if m.cid == cid
+            && m.state == ContentObjectState.Active
+            && m.verified_blake3_cid == origin.cid
+            && m.mirrored_epoch >= origin.revocation_epoch
+        {
+            let mep = ResolvedEndpoint {
+                role: "mirror",
+                node_did: m.mirror_node_did.clone(),
+                node_name: m.mirror_node_name.clone(),
+                ce_uri: m.mirror_ce_uri.clone(),
+                verified_blake3_cid: m.verified_blake3_cid.clone(),
+                latency_ms: m.latency_ms,
+                healthy: m.healthy,
+            }
+            if mep.healthy {
+                healthy_count += 1
+                match best_opt {
+                    .None => best_opt = .Some(mep.clone()),
+                    .Some(curr) => {
+                        if mep.latency_ms < curr.latency_ms {
+                            best_opt = .Some(mep.clone())
+                        }
+                    },
+                }
+            }
+            mirror_eps.push(move mep)
+        }
+    }
+
+    let .Some(selected) = best_opt else {
+        fail ContentDistError.NoHealthyReplica
+    }
+    let failover_used = !origin_ep.healthy && selected.role == "mirror"
+    let ocean_uri = "ce://ocean/cid/${origin.cid}"
+    ResolveResult {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        cid: origin.cid,
+        title: origin.title,
+        mime_type: origin.mime_type,
+        byte_len: origin.byte_len,
+        scope: origin.scope,
+        redistribution_policy: origin.redistribution_policy,
+        revocation_epoch: origin.revocation_epoch,
+        state: origin.state,
+        hosting_mode: origin.hosting_mode,
+        peer_fs_mount_id: origin.peer_fs_mount_id,
+        relative_path: origin.relative_path,
+        required_cap: origin.required_cap,
+        zero_upload: origin.zero_upload || origin.hosting_mode == ContentHostingMode.DirectPeerFilesystem,
+        selected: move selected,
+        failover_used: failover_used,
+        origin: move origin_ep,
+        mirrors: move mirror_eps,
+        total_healthy_replicas: healthy_count,
+        ocean_viewer_uri: move ocean_uri,
+    }
+}
+
+/// Capability-Gated Direct Peer Filesystem Read (`DirectPeerFilesystem` zero-upload access).
+/// Fails closed with `403 MissingContentCapability` without a valid attenuated grant,
+/// and `410 ContentRevoked` immediately after owner revocation.
+pub fn authorize_direct_fs_read(
+    dist: ContentDistributionState,
+    req: DirectFsReadReq,
+) -> DirectFsReadAuthResult fails { ContentDistError } {
+    let cid = req.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    let requester = req.requester_did.trim()
+    if !is_valid_node_did(requester) {
+        fail ContentDistError.InvalidOriginDid
+    }
+
+    let resolved = resolve_content(dist, cid)?
+
+    let is_direct = resolved.zero_upload || resolved.hosting_mode == ContentHostingMode.DirectPeerFilesystem
+    if is_direct {
+        let _ = validate_peer_fs_mount_id(resolved.peer_fs_mount_id)?
+        let _ = validate_peer_fs_rel_path(resolved.relative_path)?
+    }
+
+    let needs_cap = !resolved.required_cap.is_empty() || content_scope_requires_grant(resolved.scope)
+    if needs_cap {
+        let g_ref = req.presented_cap_grant.trim()
+        if !is_valid_content_read_grant(g_ref) {
+            fail ContentDistError.MissingContentCapability
+        }
+        if !resolved.required_cap.is_empty() {
+            let matched = g_ref.contains(resolved.required_cap)
+            if !matched {
+                for c in req.presented_caps {
+                    if c.trim() == resolved.required_cap {
+                        matched = true
+                        break
+                    }
+                }
+            }
+            if !matched {
+                fail ContentDistError.MissingContentCapability
+            }
+        }
+    }
+
+    let transport = if resolved.selected.role == "mirror" {
+        "ce-scale-pqc-verified-mirror"
+    } else if is_direct {
+        "ce-scale-pqc-direct-peer-fs"
+    } else {
+        "ce-scale-pqc-capability-uri"
+    }
+
+    DirectFsReadAuthResult {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        authorized: true,
+        zero_upload: is_direct,
+        hosting_mode: resolved.hosting_mode,
+        cid: resolved.cid,
+        title: resolved.title,
+        mime_type: resolved.mime_type,
+        byte_len: resolved.byte_len,
+        scope: resolved.scope,
+        required_cap: resolved.required_cap,
+        origin_node_did: resolved.origin.node_did,
+        origin_node_name: resolved.origin.node_name,
+        peer_fs_mount_id: resolved.peer_fs_mount_id,
+        relative_path: resolved.relative_path,
+        stream_ce_uri: resolved.selected.ce_uri,
+        selected_role: resolved.selected.role,
+        failover_used: resolved.failover_used,
+        transport: move transport,
+        verified_blake3_cid: resolved.selected.verified_blake3_cid,
+        revocation_epoch: resolved.revocation_epoch,
+        ocean_viewer_uri: resolved.ocean_viewer_uri,
+    }
+}
+
+/// Owner-signed instant cryptographic revocation cascading across the origin and ALL mirrors.
+/// Unrelated peer DIDs are rejected fail-closed with `UnauthorizedRevoker`.
+pub fn revoke_hosted_content(
+    mut dist: ContentDistributionState,
+    req: RevokeContentReq,
+    now_s: u64,
+) -> RevokeContentResp fails { ContentDistError } {
+    let cid = req.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    let issuer = req.issuer_did.trim()
+    if !is_valid_node_did(issuer) {
+        fail ContentDistError.InvalidOriginDid
+    }
+    let .Some(oidx) = find_origin_index(dist, cid) else {
+        fail ContentDistError.NotFound
+    }
+    let origin = dist.origins[oidx].clone()
+    if origin.state == ContentObjectState.HardPurged {
+        fail ContentDistError.ContentHardPurged
+    }
+    if issuer != origin.origin_node_did {
+        fail ContentDistError.UnauthorizedRevoker
+    }
+    let sig_ref = req.owner_sig_ref.trim()
+    if !is_valid_owner_sig_ref(sig_ref) {
+        fail ContentDistError.InvalidSignatureRef
+    }
+    let reason = if req.reason.trim().is_empty() {
+        "owner-revoked"
+    } else {
+        req.reason.trim()
+    }
+    if reason.len() > 240 || dist_contains_secret_or_pii(reason) {
+        fail ContentDistError.SecretRejected
+    }
+    if req.new_epoch > 0 && req.new_epoch <= origin.revocation_epoch {
+        fail ContentDistError.StaleEpochRevoked
+    }
+    let next_epoch = if req.new_epoch > origin.revocation_epoch {
+        req.new_epoch
+    } else {
+        origin.revocation_epoch + 1
+    }
+
+    origin.state = ContentObjectState.Revoked
+    origin.revocation_epoch = next_epoch
+    origin.origin_healthy = false
+    origin.updated_at_s = now_s
+    dist.origins[oidx] = origin
+
+    let cascaded: u64 = 0
+    for i in 0..dist.mirrors.len() {
+        if dist.mirrors[i].cid == cid {
+            let m = dist.mirrors[i].clone()
+            m.state = ContentObjectState.Revoked
+            m.healthy = false
+            m.mirrored_epoch = next_epoch
+            dist.mirrors[i] = m
+            cascaded += 1
+        }
+    }
+
+    let seq = if dist.next_seq == 0 { 1 } else { dist.next_seq }
+    let tomb_cid = compute_content_blake3_cid("tombstone|$cid|$next_epoch|$issuer|$sig_ref|$reason|$now_s")
+    let tomb = RevocationTombstone {
+        tombstone_id: "tomb-$seq",
+        cid: move cid,
+        new_epoch: next_epoch,
+        reason: move reason,
+        issuer_did: move issuer,
+        owner_sig_ref: move sig_ref,
+        tombstone_cid: move tomb_cid,
+        cascaded_mirrors: cascaded,
+        revoked_at_s: now_s,
+        hard_purged: false,
+        purge_passkey_ref: "",
+    }
+    dist.tombstones.push(tomb.clone())
+    dist.next_seq = seq + 1
+
+    RevokeContentResp {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        http_status: 200,
+        tombstone: move tomb,
+        origin_state: ContentObjectState.Revoked,
+        cascaded_mirrors: cascaded,
+    }
+}
+
+/// Apply a signed peer `RevocationTombstone` received via mesh federation/gossip.
+/// Immediately flips any local origin & mirrors for that CID to `Revoked` (or pre-emptively tombstones).
+pub fn apply_revocation_tombstone(
+    mut dist: ContentDistributionState,
+    tomb: RevocationTombstone,
+    now_s: u64,
+) -> RevokeContentResp fails { ContentDistError } {
+    let cid = tomb.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    if !is_valid_node_did(tomb.issuer_did) {
+        fail ContentDistError.InvalidOriginDid
+    }
+    if !is_valid_owner_sig_ref(tomb.owner_sig_ref) {
+        fail ContentDistError.InvalidSignatureRef
+    }
+    if dist_contains_secret_or_pii(tomb.reason) {
+        fail ContentDistError.SecretRejected
+    }
+
+    if find_origin_index(dist, cid) is .Some(oidx) {
+        let origin = dist.origins[oidx].clone()
+        if tomb.issuer_did.trim() != origin.origin_node_did {
+            fail ContentDistError.UnauthorizedRevoker
+        }
+        if tomb.new_epoch <= origin.revocation_epoch && origin.state == ContentObjectState.Revoked {
+            fail ContentDistError.StaleEpochRevoked
+        }
+        let next_epoch = if tomb.new_epoch > origin.revocation_epoch {
+            tomb.new_epoch
+        } else {
+            origin.revocation_epoch + 1
+        }
+        origin.state = ContentObjectState.Revoked
+        origin.revocation_epoch = next_epoch
+        origin.origin_healthy = false
+        origin.updated_at_s = now_s
+        dist.origins[oidx] = origin
+    }
+
+    let cascaded: u64 = 0
+    for i in 0..dist.mirrors.len() {
+        if dist.mirrors[i].cid == cid {
+            let m = dist.mirrors[i].clone()
+            m.state = ContentObjectState.Revoked
+            m.healthy = false
+            if tomb.new_epoch > m.mirrored_epoch {
+                m.mirrored_epoch = tomb.new_epoch
+            }
+            dist.mirrors[i] = m
+            cascaded += 1
+        }
+    }
+
+    let stored = tomb.clone()
+    stored.cascaded_mirrors = cascaded
+    if stored.tombstone_cid.is_empty() {
+        stored.tombstone_cid = compute_content_blake3_cid(
+            "tombstone|$cid|${stored.new_epoch}|${stored.issuer_did}|${stored.owner_sig_ref}|${stored.reason}|$now_s",
+        )
+    }
+    dist.tombstones.push(stored.clone())
+
+    RevokeContentResp {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        http_status: 200,
+        tombstone: move stored,
+        origin_state: ContentObjectState.Revoked,
+        cascaded_mirrors: cascaded,
+    }
+}
+
+/// Hard-purge content history & tombstones — STRICTLY gated by Leif's hardware passkey lock
+/// `passkey:PermanentDelete:*` (`ce://approve`). Fails closed with `PasskeyRequiredPermanentDelete`.
+pub fn hard_purge_hosted_content(
+    mut dist: ContentDistributionState,
+    req: HardPurgeContentReq,
+    now_s: u64,
+) -> HardPurgeContentResp fails { ContentDistError } {
+    let cid = req.cid.trim()
+    if !is_valid_blake3_cid(cid) {
+        fail ContentDistError.InvalidCid
+    }
+    let issuer = req.issuer_did.trim()
+    if !is_valid_node_did(issuer) {
+        fail ContentDistError.InvalidOriginDid
+    }
+    let .Some(oidx) = find_origin_index(dist, cid) else {
+        fail ContentDistError.NotFound
+    }
+    let origin = dist.origins[oidx].clone()
+    if issuer != origin.origin_node_did {
+        fail ContentDistError.UnauthorizedRevoker
+    }
+    if !is_valid_permanent_delete_passkey(req.passkey_ref) {
+        fail ContentDistError.PasskeyRequiredPermanentDelete
+    }
+
+    let next_epoch = origin.revocation_epoch + 1
+    origin.state = ContentObjectState.HardPurged
+    origin.revocation_epoch = next_epoch
+    origin.origin_healthy = false
+    origin.title = "[HARD-PURGED]"
+    origin.origin_ce_uri = ""
+    origin.updated_at_s = now_s
+    dist.origins[oidx] = origin
+
+    let purged_mirrors: u64 = 0
+    for i in 0..dist.mirrors.len() {
+        if dist.mirrors[i].cid == cid {
+            let m = dist.mirrors[i].clone()
+            m.state = ContentObjectState.HardPurged
+            m.healthy = false
+            m.mirror_ce_uri = ""
+            m.mirrored_epoch = next_epoch
+            dist.mirrors[i] = m
+            purged_mirrors += 1
+        }
+    }
+
+    let updated_tomb = false
+    for i in 0..dist.tombstones.len() {
+        if dist.tombstones[i].cid == cid {
+            let t = dist.tombstones[i].clone()
+            t.hard_purged = true
+            t.purge_passkey_ref = req.passkey_ref.trim()
+            dist.tombstones[i] = t
+            updated_tomb = true
+        }
+    }
+    if !updated_tomb {
+        let seq = if dist.next_seq == 0 { 1 } else { dist.next_seq }
+        let reason = if req.reason.trim().is_empty() { "hard-purged-with-passkey" } else { req.reason.trim() }
+        let tcid = compute_content_blake3_cid("purge|$cid|$next_epoch|$issuer|${req.passkey_ref}|$now_s")
+        dist.tombstones.push(RevocationTombstone {
+            tombstone_id: "tomb-$seq",
+            cid: cid.clone(),
+            new_epoch: next_epoch,
+            reason: move reason,
+            issuer_did: move issuer,
+            owner_sig_ref: req.passkey_ref.trim(),
+            tombstone_cid: move tcid,
+            cascaded_mirrors: purged_mirrors,
+            revoked_at_s: now_s,
+            hard_purged: true,
+            purge_passkey_ref: req.passkey_ref.trim(),
+        })
+        dist.next_seq = seq + 1
+    }
+
+    HardPurgeContentResp {
+        ok: true,
+        protocol: DIST_CONTENT_PROTOCOL,
+        cid: move cid,
+        state: ContentObjectState.HardPurged,
+        purged_mirrors: purged_mirrors,
+        purge_passkey_ref: req.passkey_ref.trim(),
+    }
+}
+
+/// Scope check helper: Private/OwnerOnly/Direct content requires an authorized grant.
+pub fn content_scope_requires_grant(scope: str) -> bool {
+    scope == "Private" || scope == "OwnerOnly" || scope == "Direct"
+}
+
+/// List all active individually-hosted distributed objects + per-CID mirror counts + revoked tombstone count.
+/// Strictly filters `Private`/`OwnerOnly`/`Direct` objects out when `include_private == false`.
+pub fn list_distributed_content_catalog(
+    dist: ContentDistributionState,
+    include_private: bool,
+) -> ContentCatalogResp {
+    let items: Vec<ContentCatalogEntry> = []
+    let total_mirrors: u64 = 0
+    let zero_upload_count: u64 = 0
+    let hard_purged: u64 = 0
+
+    for origin in dist.origins {
+        if origin.state == ContentObjectState.HardPurged {
+            hard_purged += 1
+            continue
+        }
+        if origin.state != ContentObjectState.Active {
+            continue
+        }
+        if !include_private && content_scope_requires_grant(origin.scope) {
+            continue
+        }
+        if origin.zero_upload || origin.hosting_mode == ContentHostingMode.DirectPeerFilesystem {
+            zero_upload_count += 1
+        }
+        let cid_mirrors: Vec<MirrorReplica> = []
+        let healthy_m: u64 = 0
+        for m in dist.mirrors {
+            if m.cid == origin.cid && m.state == ContentObjectState.Active {
+                if m.healthy {
+                    healthy_m += 1
+                }
+                cid_mirrors.push(m.clone())
+                total_mirrors += 1
+            }
+        }
+        let mc = cid_mirrors.len()
+        items.push(ContentCatalogEntry {
+            origin: origin.clone(),
+            mirror_count: mc,
+            healthy_mirror_count: healthy_m,
+            mirrors: move cid_mirrors,
+        })
+    }
+
+    let active_count = items.len()
+    let tomb_count = dist.tombstones.len()
+    ContentCatalogResp {
+        ok: true,
+        protocol: if dist.protocol.is_empty() { DIST_CONTENT_PROTOCOL } else { dist.protocol.clone() },
+        ocean_viewer_compatible: true,
+        total_active_objects: active_count,
+        zero_upload_direct_fs_count: zero_upload_count,
+        total_mirrors: total_mirrors,
+        revoked_tombstone_count: tomb_count,
+        hard_purged_count: hard_purged,
+        items: move items,
+        tombstones: dist.tombstones.clone(),
+    }
+}

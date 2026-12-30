@@ -520,6 +520,93 @@
         <div class="mono sm">ID: ${esc(n.network_id)} · Route: <code>${esc(n.ce_uri)}</code></div>
         <div class="mono sm muted">Operator: ${esc(n.operator)} · Combined over ce-net</div>
       </article>`).join('');
+    loadDistributedContentCatalog();
+  }
+
+  async function loadDistributedContentCatalog() {
+    const grid = $('dist-content-grid');
+    if (!grid) return;
+    const { status, json } = await api('/api/content/catalog', 'GET');
+    if (status !== 200 || !json || !json.ok) {
+      grid.innerHTML = '<div class="muted sm">Distributed content catalog unavailable.</div>';
+      return;
+    }
+    if ($('dist-pill-active')) $('dist-pill-active').textContent = `Active: ${json.total_active_objects || 0}`;
+    if ($('dist-pill-direct')) $('dist-pill-direct').textContent = `Zero-Upload Peer FS: ${json.zero_upload_direct_fs_count || 0}`;
+    if ($('dist-pill-mirrors')) $('dist-pill-mirrors').textContent = `Verified Mirrors: ${json.total_mirrors || 0}`;
+    if ($('dist-pill-revoked')) $('dist-pill-revoked').textContent = `Revoked Tombstones: ${json.revoked_tombstone_count || 0}`;
+
+    const items = json.items || [];
+    grid.innerHTML = items.length ? items.map((entry) => {
+      const o = entry.origin || {};
+      const mirrors = entry.mirrors || [];
+      const shortCid = (o.cid || '').length > 26 ? `${o.cid.slice(0, 26)}…` : (o.cid || '');
+      const isDirect = Boolean(o.zero_upload || o.hosting_mode === 'DirectPeerFilesystem');
+      const mirrorPills = mirrors.length
+        ? mirrors.map((m) => `<span class="pill ${m.healthy ? 'pill-green' : 'pill-danger'} mono">${m.healthy ? '●' : '○'} ${esc(m.mirror_node_name || m.mirror_node_did)} (${m.latency_ms}ms)</span>`).join(' ')
+        : '<span class="muted sm mono">Origin only (0 mirrors)</span>';
+      const mountLine = isDirect && o.peer_fs_mount_id
+        ? `<div class="mono sm muted">Peer FS: <code>${esc(o.peer_fs_mount_id)}/${esc(o.relative_path || '')}</code>${o.required_cap ? ` · Cap: <code>${esc(o.required_cap)}</code>` : ''}</div>`
+        : '';
+      return `
+        <article class="card">
+          <div class="card-meta">
+            <span class="pill ${isDirect ? 'pill-amber' : 'pill-green'} mono">${isDirect ? 'DirectPeerFS · Zero Upload' : esc(o.hosting_mode || 'CapabilityUri')}</span>
+            <span class="pill mono">${esc(o.scope || 'Public')}</span>
+            <span class="pill mono">${esc(o.redistribution_policy || 'AllowOpenMirror')}</span>
+            <span class="pill mono">ep:${o.revocation_epoch || 1}</span>
+          </div>
+          <h3>${esc(o.title || 'Hosted Object')}</h3>
+          <div class="mono sm">Origin: <strong>${esc(o.origin_node_name || o.origin_node_did)}</strong> (${o.origin_healthy ? 'healthy' : 'offline'} · ${o.origin_latency_ms || 0}ms)</div>
+          <div class="mono sm muted">URI: <code>${esc(o.origin_ce_uri || '')}</code></div>
+          ${mountLine}
+          <div class="mono sm muted">CID: <code>${esc(shortCid)}</code> · ${esc(o.mime_type || '')} · ${Number(o.byte_len || 0).toLocaleString()} B</div>
+          <div class="chip-row mt-sm">${mirrorPills}</div>
+          <div class="btn-row mt-sm">
+            <button type="button" class="btn btn-amber btn-sm" data-dist-resolve="${esc(o.cid || '')}">Resolve Live</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-dist-direct-probe="${esc(o.cid || '')}">Direct FS Gate</button>
+          </div>
+        </article>`;
+    }).join('') : '<div class="muted sm">No active distributed objects yet.</div>';
+
+    const tList = $('dist-tombstones-list');
+    if (tList) {
+      const tombs = json.tombstones || [];
+      tList.innerHTML = tombs.length ? tombs.slice().reverse().map((t) => `
+        <div class="code-box mono sm">
+          <div>
+            <span class="pill pill-danger mono">${t.hard_purged ? 'HARD-PURGED (410)' : 'REVOKED (410)'}</span>
+            <strong>${esc(t.tombstone_id)}</strong> · epoch ${t.new_epoch} · cascaded ${t.cascaded_mirrors} mirror(s)
+          </div>
+          <div class="muted mt-sm">CID: <code>${esc((t.cid || '').slice(0, 32))}…</code> · Issuer: ${esc(t.issuer_did)} · Reason: ${esc(t.reason)}</div>
+          <div class="btn-row mt-sm">
+            <button type="button" class="btn btn-ghost btn-sm" data-dist-resolve="${esc(t.cid || '')}">Verify HTTP 410 Gone</button>
+          </div>
+        </div>`).join('') : '<div class="muted sm">No revoked tombstones yet — owner revocations appear here immediately with monotonic epoch &amp; BLAKE3 tombstone CID.</div>';
+    }
+  }
+
+  async function probeDistributedResolve(cid) {
+    const out = $('dist-live-output');
+    if ($('dist-resolve-cid')) $('dist-resolve-cid').value = cid;
+    if (!cid) return;
+    const { status, json } = await api('/api/content/resolve?cid=' + encodeURIComponent(cid), 'GET');
+    if (out) out.textContent = `HTTP ${status}\n` + JSON.stringify(json, null, 2);
+    toast(status === 200 ? `Resolved via ${json.selected && json.selected.node_name} (${json.selected && json.selected.role})` : `Resolve HTTP ${status}: ${(json && json.error) || 'error'}`);
+  }
+
+  async function probeDistributedDirectRead(cid) {
+    const out = $('dist-live-output');
+    if ($('dist-resolve-cid')) $('dist-resolve-cid').value = cid;
+    if (!cid) return;
+    const { status, json } = await api('/api/content/direct-read', 'POST', {
+      cid,
+      requester_did: 'did:ce:a485ec37de010001',
+      presented_cap_grant: '',
+      presented_caps: [],
+    }, '');
+    if (out) out.textContent = `POST /api/content/direct-read -> HTTP ${status}\n` + JSON.stringify(json, null, 2);
+    toast(status === 200 ? 'Direct Peer FS read authorized (zero upload)' : `Direct Peer FS gate HTTP ${status}: ${(json && json.error) || 'denied'}`);
   }
 
   async function loadRustCells() {
@@ -1207,6 +1294,35 @@
     out.hidden = false;
     out.textContent = status === 200 ? JSON.stringify(json, null, 2).slice(0, 2200) + '\n...' : JSON.stringify(json);
   };
+
+  if ($('btn-dist-refresh')) {
+    $('btn-dist-refresh').onclick = () => { loadDistributedContentCatalog(); toast('Refreshed distributed content catalog'); };
+  }
+  if ($('btn-dist-wellknown')) {
+    $('btn-dist-wellknown').onclick = async () => {
+      const { status, json } = await api('/.well-known/ce-capability.json', 'GET', null, '');
+      if ($('dist-live-output')) $('dist-live-output').textContent = `GET /.well-known/ce-capability.json -> HTTP ${status}\n` + JSON.stringify(json, null, 2);
+    };
+  }
+  if ($('dist-resolve-form')) {
+    $('dist-resolve-form').onsubmit = (e) => {
+      e.preventDefault();
+      probeDistributedResolve(($('dist-resolve-cid').value || '').trim());
+    };
+  }
+  if ($('btn-dist-test-direct')) {
+    $('btn-dist-test-direct').onclick = () => {
+      probeDistributedDirectRead(($('dist-resolve-cid').value || '').trim());
+    };
+  }
+  if ($('dist-content-panel')) {
+    $('dist-content-panel').addEventListener('click', (e) => {
+      const rBtn = e.target.closest('[data-dist-resolve]');
+      if (rBtn) { probeDistributedResolve(rBtn.dataset.distResolve); return; }
+      const dBtn = e.target.closest('[data-dist-direct-probe]');
+      if (dBtn) { probeDistributedDirectRead(dBtn.dataset.distDirectProbe); return; }
+    });
+  }
 
   $('btn-view-vision').onclick = async () => {
     $('modal-vision').hidden = false;

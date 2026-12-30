@@ -1,9 +1,9 @@
 {
   "schema": "ce-dot/dna@1",
-  "id": "cell:trana@2.6.0",
+  "id": "cell:trana@2.7.0",
   "name": "trana",
-  "version": "2.6.0",
-  "license": "MIT OR Apache-2.0",
+  "version": "2.7.0",
+  "license": "MIT",
   "open_source": true,
   "forkable": true,
   "language": "blood",
@@ -109,6 +109,15 @@
     { "name": "RegisterDubTrack", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/dubs/register" },
     { "name": "ListTutorTopics", "capability": "trana:health", "http_method": "GET", "http_path": "/api/public/tutor/topics" },
     { "name": "ChatTutorQwen4", "capability": "trana:kindly.ask", "http_method": "POST", "http_path": "/api/public/tutor/chat" },
-    { "name": "SpeakTutorNeural", "capability": "trana:media.read", "http_method": "POST", "http_path": "/api/public/tutor/speak" }
+    { "name": "SpeakTutorNeural", "capability": "trana:media.read", "http_method": "POST", "http_path": "/api/public/tutor/speak" },
+    { "name": "PublishHostedContent", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/content/publish" },
+    { "name": "RegisterContentMirror", "capability": "trana:media.publish", "http_method": "POST", "http_path": "/api/content/mirror" },
+    { "name": "ResolveDistributedContent", "capability": "trana:media.read", "http_method": "GET", "http_path": "/api/content/resolve" },
+    { "name": "AuthorizeDirectPeerFsRead", "capability": "trana:media.read", "http_method": "POST", "http_path": "/api/content/direct-read" },
+    { "name": "RevokeHostedContent", "capability": "trana:grant.revoke", "http_method": "POST", "http_path": "/api/content/revoke" },
+    { "name": "ApplyRevocationTombstone", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/content/tombstone/apply" },
+    { "name": "HardPurgeContent", "capability": "trana:admin", "http_method": "POST", "http_path": "/api/content/purge" },
+    { "name": "UpdateContentReplicaHealth", "capability": "trana:federate.sync", "http_method": "POST", "http_path": "/api/content/health" },
+    { "name": "ListDistributedContentCatalog", "capability": "trana:health", "http_method": "GET", "http_path": "/api/content/catalog" }
   ]
 }

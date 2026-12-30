@@ -2,6 +2,35 @@
 
 All notable changes to `trana-blood` (`cell:trana`, `ce://trana`, 100% open-source MIT) are documented here.
 
+## [v2.7.0] - 2026-12-30
+### Added & Upgraded — Distributed Individually-Hosted Content, Zero-Upload `DirectPeerFilesystem`, Verified Mirrors & Instant Cryptographic Revocation (`TRANA-DIST-CONTENT-1.0`)
+- **Pure Blood `0.0.26` Distributed Content, Redistribution & Revocation Engine (`src/content_distribution.blood`, `src/content_distribution_tests.blood`, `src/server.blood`):**
+  - **Zero-Upload `DirectPeerFilesystem` Origin Mode (`ContentHostingMode.DirectPeerFilesystem`):** Owners host videos, HTML apps, progress docs, datasets, and files directly on their own machine inside an explicitly granted root mount (`origin_node_did`, `peer_fs_mount_id`, `relative_path`, `blake3_cid`, `required_cap`, `scope`) — zero central uploading or copying to Ocean. **`ce://ocean`** consumes `GET /api/content/catalog` directly as its viewer (`ocean_viewer_compatible: true`, `ocean_viewer_uri: "ce://ocean/cid/<cid>"`).
+  - **Capability-Gated Direct Peer FS Read (`authorize_direct_fs_read`, `POST`/`GET /api/content/direct-read`):** Requires a valid attenuated Ed25519 capability grant matching `required_cap` (missing/escalated -> fail-closed **`403 MissingContentCapability`**; revoked -> **`410 ContentRevoked`**; path traversal/raw OS paths -> **`403 PathTraversalDenied`** / **`400 InvalidMountId`**; 10-family secrets/PII -> **`400 SecretRejected`**).
+  - **Individually-Hosted Origin Registry (`HostedContentOrigin`, `POST /api/content/publish`):** Supports any machine (`did:ce:<pub16>`), pure `ce://` URIs ONLY (`LoopbackForbidden`, `RawHttpForbidden`, `PathTraversalDenied`, 10-family boundary-aware `SecretRejected`), `CE-SCOPE-20` visibility, and `RedistributionPolicy` (`AllowOpenMirror`, `AllowAttenuatedMirror`, `OriginOnly`, `CapabilityPaidMirror`).
+  - **Verified Multi-Machine Redistribution & Failover (`MirrorReplica`, `POST /api/content/mirror`, `POST /api/content/health`, `GET /api/content/resolve?cid=<cid>`):** Enforces bit-for-bit BLAKE3-256 verification (`400 MirrorDigestMismatch` on tampered mirrors), policy & attenuated mirror grants (`403 RedistributionDenied` / `403 MissingMirrorGrant`), and lowest-latency failover (`failover_used: true` when origin goes offline).
+  - **Instant Cryptographic Revocation Cascade & Hardware Passkey Purge Lock (`RevocationTombstone`, `POST /api/content/revoke`, `POST /api/content/tombstone/apply`, `POST /api/content/purge`):** Owner-signed monotonic revocation flips origin + ALL mirrors immediately to **`HTTP 410 Gone` (`ContentRevoked`)**, blocks unrelated revokers (`403 UnauthorizedRevoker`), blocks stale mirror replays (`410 StaleEpochRevoked`), and strictly requires `passkey:PermanentDelete:*` at **`ce://approve`** for hard purge (`403 PasskeyRequiredPermanentDelete`).
+  - **Self-Describing Capability & Live UI (`GET /.well-known/ce-capability.json`, `GET /api/content/catalog`, `web/index.html`, `web/app.js`):** Added the sleek **"Distributed Content, Mirrors & Revocation"** live control panel in `ce://trana` (`#tab-networks` + quick jump from `#tab-watch`) with live resolve/direct-FS probing, tombstone verification, and `ce://approve` passkey lock control while preserving 100% of existing Trana UI & features.
+  - **Zero-Loss `v2.6.0 -> v2.7.0` State Migration:** Added `@std.Json(default) content_dist` to `TranaNodeState`, preserving 100% of existing rooms, messages, grants, and dynamic `TRANA-CAP-CONTENT-1.0` providers across `debian` and `leif-desk` (`28/28` exact parity).
+
+### Verification Proof
+- `blood check`: `ok: check`
+- `blood lint src/content_distribution.blood src/content_distribution_tests.blood`: **`ok: 0 lint findings`**
+- `blood test --engine vm` (`leif-desk`): **`83/83 passed, 0 failed, 0 skipped, 0 refused`** (63 existing + 20 new distribution/DirectPeerFilesystem/revocation/passkey tests).
+- `node --check web/app.js`: PASS (`0` errors).
+- Native binary SHA-256 (`bin/trana-blood-core.v2.7.0`, Linux x86_64 built with `blood 0.0.26 --release --opt 3 --lto full`, `BLOOD_CC=/usr/bin/clang-19`): `3f0d6537e2397493ca7270a1a566bbb66adb11669705c78391898786f9f56eb5`.
+- Live Cross-Machine E2E Proof (`leif-desk` origin `hero-loop-16x9.mp4`, `5,678,512 B`, `cid=blake3:7ed9bad945d27c09a748fa323a48cdd945446a82019149f6b27dfe516948a936` <-> `debian` verified mirror, verified from `macbook` 2nd device):
+  - Anonymous publish -> `401 MissingGrant`; Direct Peer FS without cap -> `403 MissingContentCapability`; with attenuated Ed25519 cap -> `200 OK` (`zero_upload: true`, `transport: ce-scale-pqc-direct-peer-fs`); tampered mirror -> `400 MirrorDigestMismatch`; unauthorized revoke -> `403 UnauthorizedRevoker`; hard purge without passkey -> `403 PasskeyRequiredPermanentDelete` (`ce://approve`); failover when `leif-desk` offline -> `200 OK` (`failover_used: true`, `selected: debian`); owner-signed revoke + cascade -> **`HTTP 410 ContentRevoked`** on BOTH `debian` AND `leif-desk` (`tombstone_id=tomb-7`, `epoch=2`) AND from `macbook` over PQC `ce-scale`.
+  - Dynamic provider parity: `debian=28`, `leif-desk=28` (exact 100% parity); `ce-scale-deploy verify trana --json`: `200 OK`, `fail_closed_pqc: true`; `https://app.trana.app/api/public/capabilities/content`: `HTTP/2 200`.
+- Live atomic rollback drill on `leif-desk`: `v2.7.0` (110 msgs, 28 providers) -> `v2.6.0.bak` (110 msgs) -> `v2.7.0` (110 msgs, 28 providers, `active`).
+
+### Rollback Target
+- Previous verified binary: `bin/trana-blood-core.v2.6.0.bak` (`3e9ec3ad2dc07908f3b1b633432e709c142fcae18c7dac43577348a183246ff8`, preserved on both `debian` and `leif-desk`).
+- Exact atomic rollback command on `debian` / `leif-desk`:
+  ```bash
+  install -m 755 ~/dev/trana-blood/bin/trana-blood-core.v2.6.0.bak ~/.local/bin/trana-blood-core.tmp && mv -f ~/.local/bin/trana-blood-core.tmp ~/.local/bin/trana-blood-core && XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart trana-blood.service
+  ```
+
 ## [v2.6.0] - 2026-12-30
 ### Added & Upgraded — Decentralized `ce://` Capability Content Architecture (`TRANA-CAP-CONTENT-1.0`)
 - **Zero Monolith Hardcoding (`src/cap_registry.blood`, `src/cap_registry_tests.blood`, `src/server.blood`):**

@@ -502,6 +502,8 @@ pub struct TranaNodeState {
     pub tutor_state: TutorState,
     @std.Json(default)
     pub content_caps: ContentCapRegistry,
+    @std.Json(default)
+    pub content_dist: ContentDistributionState,
 }
 
 priv struct ServerBox {
@@ -937,6 +939,7 @@ pub fn seed_full_node(node_id: str, network_id: str, now_s: u64) -> TranaNodeSta
         dub_catalog: seed_dub_catalog(now_s),
         tutor_state: seed_tutor_state(),
         content_caps: seed_content_cap_registry(now_s),
+        content_dist: ensure_content_distribution(empty_content_distribution(), now_s),
     }
     ensure_v21_enhancements(mut ns, now_s)
     ensure_v22_org_groups(mut ns, now_s)
@@ -1009,13 +1012,14 @@ priv fn ensure_science_cinema_dubs(mut cat: DubCatalogState, st: TranaState, now
 /// Idempotently upgrade any node state to v2.4.0: adds 4 Real Physics & Chemistry Labs,
 /// 6 bilingual (SV + EN) 3D Cinema episodes (13..18), 4 Science Quests, and full SV/EN dub catalog.
 pub fn ensure_v24_state(mut ns: TranaNodeState, now_s: u64) {
-    ns.core.version = "2.6.0"
+    ns.core.version = "2.7.0"
     upgrade_content_engine_v24(mut ns.content_engine, ns.core.network_id.clone(), now_s)
     if ns.dub_catalog.manifests.is_empty() {
         ns.dub_catalog = seed_dub_catalog(now_s)
     }
     ensure_science_cinema_dubs(mut ns.dub_catalog, ns.core, now_s)
     ns.content_caps = ensure_content_cap_registry(ns.content_caps, now_s)
+    ns.content_dist = ensure_content_distribution(ns.content_dist, now_s)
 }
 
 /// Decode persisted JSON state supporting zero-loss migration from v2.1.0 / v2.2.0 / v2.3.0 -> v2.4.0.
@@ -1051,6 +1055,7 @@ pub fn decode_node_state_with_migration(
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
                 content_caps: seed_content_cap_registry(now_s),
+                content_dist: ensure_content_distribution(empty_content_distribution(), now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1075,6 +1080,7 @@ pub fn decode_node_state_with_migration(
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
                 content_caps: seed_content_cap_registry(now_s),
+                content_dist: ensure_content_distribution(empty_content_distribution(), now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1099,6 +1105,7 @@ pub fn decode_node_state_with_migration(
                 dub_catalog: seed_dub_catalog(now_s),
                 tutor_state: seed_tutor_state(),
                 content_caps: seed_content_cap_registry(now_s),
+                content_dist: ensure_content_distribution(empty_content_distribution(), now_s),
             }
             ensure_v21_enhancements(mut upgraded, now_s)
             ensure_v22_org_groups(mut upgraded, now_s)
@@ -1396,7 +1403,7 @@ priv fn build_http_bytes_response(
     b.push_u64(len)
     b.push_str("\r\nCache-Control: ")
     b.push_str(cache_control)
-    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
+    b.push_str("\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.7.0\r\nX-Frame-Options: SAMEORIGIN\r\n")
     if !extra_headers.is_empty() {
         b.push_str(extra_headers)
     }
@@ -1421,6 +1428,19 @@ priv fn build_redirect_response(location: str) -> std.bytes.Bytes {
 priv fn json_err(code: str, err: str, detail: str) -> std.bytes.Bytes {
     let payload = std.json.encode(ErrorResp { ok: false, error: err.clone(), detail: detail.clone() })
     build_http_response(code, "application/json; charset=utf-8", payload)
+}
+
+priv fn dist_json_err(e: ContentDistError, detail: str) -> std.bytes.Bytes {
+    let lock = if e == ContentDistError.PasskeyRequiredPermanentDelete { "PermanentDelete" } else { "" }
+    let approve = if e == ContentDistError.PasskeyRequiredPermanentDelete { APPROVE_CE_URI } else { "" }
+    let payload = std.json.encode(DistErrorResp {
+        ok: false,
+        error: dist_err_name(e),
+        detail: detail.clone(),
+        lock: move lock,
+        approve_uri: move approve,
+    })
+    build_http_response(dist_err_http_status(e), "application/json; charset=utf-8", payload)
 }
 
 priv fn json_ok(payload: str) -> std.bytes.Bytes {
@@ -1521,7 +1541,7 @@ priv fn serve_cinema_file(
         hdr.push_str(mime)
         hdr.push_str("\r\nContent-Length: ")
         hdr.push_u64(total)
-        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.6.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
+        hdr.push_str("\r\nAccept-Ranges: bytes\r\nCache-Control: public, max-age=300\r\nX-Trana-Engine: blood-0.0.26\r\nX-Trana-Version: 2.7.0\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n")
         return hdr
     }
 
@@ -2265,6 +2285,198 @@ priv fn handle_stateful_api_request(
         }
         let resp = register_content_capability(mut ns.content_caps, req, now_s) catch {
             e => return ok_no_snap(json_err("400 Bad Request", err_name(e), "invalid ce:// capability URI, path, or secret rejected"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // =========================================================================
+    // v2.7.0 Distributed Individually-Hosted Content, Verified Redistribution
+    // Mirrors & Instant Cryptographic Revocation (`TRANA-DIST-CONTENT-1.0`)
+    // =========================================================================
+
+    // GET /.well-known/ce-capability.json — Self-describing Trana capability & Ocean viewer catalog manifest
+    if method == "GET" && path == "/.well-known/ce-capability.json" {
+        let well_known = "{\"ok\":true,\"cell\":\"cell:trana@2.7.0\",\"ce_uri\":\"ce://trana\",\"protocols\":[\"TRANA-CAP-CONTENT-1.0\",\"TRANA-DIST-CONTENT-1.0\"],\"kind\":\"trana.content.engine@2\",\"direct_peer_fs\":true,\"zero_upload\":true,\"ocean_viewer_catalog\":\"/api/content/catalog\",\"direct_read_endpoint\":\"/api/content/direct-read\",\"resolve_endpoint\":\"/api/content/resolve\",\"revoke_endpoint\":\"/api/content/revoke\"}"
+        return ok_no_snap(json_ok(well_known))
+    }
+
+    // GET /api/content/catalog — List active individually-hosted distributed objects + mirrors + tombstones (consumed directly by ce://ocean viewer!)
+    if method == "GET" && path == "/api/content/catalog" {
+        let q_gid = parse_query_param(raw_path, "grant_id")
+        let eff_gid = if !hdr_grant_id.is_empty() { hdr_grant_id } else { q_gid }
+        let include_private = if eff_gid.is_empty() {
+            false
+        } else {
+            let g = find_grant_by_id(ns.core, eff_gid)
+            match g {
+                .Some(gr) => {
+                    let ok_auth = try {
+                        let _ = authorize_any_right(ns.core, .Some(gr), [Right.MediaRead, Right.Admin], "global", ns.core.network_id, now_s)?
+                        true
+                    } catch {
+                        _ => false,
+                    }
+                    ok_auth
+                },
+                .None => false,
+            }
+        }
+        return ok_no_snap(json_ok(std.json.encode(list_distributed_content_catalog(ns.content_dist, include_private))))
+    }
+
+    // GET /api/content/resolve?cid=<cid> — Resolve healthiest lowest-latency origin/mirror (or HTTP 410 if revoked!)
+    if method == "GET" && path == "/api/content/resolve" {
+        let cid = parse_query_param(raw_path, "cid")
+        let resolved = resolve_content(ns.content_dist, cid) catch {
+            e => return ok_no_snap(dist_json_err(e, "distributed content resolution failed or revoked"))
+        }
+        if content_scope_requires_grant(resolved.scope.clone()) {
+            let q_gid = parse_query_param(raw_path, "grant_id")
+            let eff_gid = if !hdr_grant_id.is_empty() { hdr_grant_id } else { q_gid }
+            if eff_gid.is_empty() {
+                return ok_no_snap(dist_json_err(ContentDistError.MissingGrant, "private CE-SCOPE-20 content requires capability grant"))
+            }
+            let g = find_grant_by_id(ns.core, eff_gid)
+            let _ = authorize_any_right(ns.core, g, [Right.MediaRead, Right.Admin], "global", ns.core.network_id, now_s) catch {
+                _ => return ok_no_snap(dist_json_err(ContentDistError.CapabilityDenied, "grant denied for private CE-SCOPE-20 content"))
+            }
+        }
+        return ok_no_snap(json_ok(std.json.encode(resolved)))
+    }
+
+    // POST/GET /api/content/direct-read — Capability-gated zero-upload DirectPeerFilesystem access (403 MissingContentCapability / 410 ContentRevoked)
+    if (method == "POST" || method == "GET") && path == "/api/content/direct-read" {
+        let req = if method == "POST" {
+            std.json.decode<DirectFsReadReq>(body) catch {
+                std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid direct-read json"))
+            }
+        } else {
+            let cap_q = parse_query_param(raw_path, "cap")
+            let caps: Vec<str> = if cap_q.is_empty() { [] } else { [cap_q] }
+            DirectFsReadReq {
+                grant_id: parse_query_param(raw_path, "grant_id"),
+                cid: parse_query_param(raw_path, "cid"),
+                requester_did: parse_query_param(raw_path, "requester_did"),
+                presented_cap_grant: parse_query_param(raw_path, "cap_grant"),
+                presented_caps: move caps,
+            }
+        }
+        let auth_res = authorize_direct_fs_read(ns.content_dist, req) catch {
+            e => return ok_no_snap(dist_json_err(e, "direct peer filesystem read denied or revoked"))
+        }
+        return ok_no_snap(json_ok(std.json.encode(auth_res)))
+    }
+
+    // POST /api/content/publish — Register an individually-hosted video/file/HTML object from any machine
+    if method == "POST" && path == "/api/content/publish" {
+        let req = std.json.decode<PublishContentReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content publish json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        authorize(ns.core, g, Right.MediaPublish, "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "content publish requires valid Right.MediaPublish grant"))
+        }
+        let resp = publish_hosted_content(mut ns.content_dist, req, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "individually-hosted content publish rejected fail-closed"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MediaPublished, "global", resp.origin.cid.clone(), "{\"op\":\"content_publish\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/content/mirror — Register a verified BLAKE3 redistribution mirror on a peer node
+    if method == "POST" && path == "/api/content/mirror" {
+        let req = std.json.decode<RegisterMirrorReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content mirror json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let _ = authorize_any_right(ns.core, g, [Right.MediaPublish, Right.FederateSync], "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "mirror registration requires Right.MediaPublish or Right.FederateSync"))
+        }
+        let resp = register_content_mirror(mut ns.content_dist, req, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "redistribution mirror rejected fail-closed"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.MediaPublished, "global", resp.mirror.cid.clone(), "{\"op\":\"content_mirror\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/content/health — Update origin or mirror replica health & latency (enables live failover)
+    if method == "POST" && path == "/api/content/health" {
+        let req = std.json.decode<UpdateReplicaHealthReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content health json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let _ = authorize_any_right(ns.core, g, [Right.MediaPublish, Right.FederateSync], "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "replica health update requires Right.MediaPublish or Right.FederateSync"))
+        }
+        let resp = update_replica_health(mut ns.content_dist, req, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "replica health update failed"))
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/content/revoke — Owner-signed instant cryptographic revocation tombstone cascading across all mirrors
+    if method == "POST" && path == "/api/content/revoke" {
+        let req = std.json.decode<RevokeContentReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content revoke json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let _ = authorize_any_right(ns.core, g, [Right.MediaPublish, Right.GrantRevoke], "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "content revocation requires Right.MediaPublish or Right.GrantRevoke"))
+        }
+        let resp = revoke_hosted_content(mut ns.content_dist, req, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "content revocation rejected fail-closed"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.GrantRevoked, "global", resp.tombstone.cid.clone(), "{\"op\":\"content_revoke\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/content/tombstone/apply — Apply signed owner RevocationTombstone across federated mesh peers
+    if method == "POST" && path == "/api/content/tombstone/apply" {
+        let req = std.json.decode<ApplyTombstoneReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid tombstone apply json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let _ = authorize_any_right(ns.core, g, [Right.FederateSync, Right.GrantRevoke, Right.MediaPublish], "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "tombstone federation requires capability grant"))
+        }
+        let resp = apply_revocation_tombstone(mut ns.content_dist, req.tombstone, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "tombstone apply rejected fail-closed"))
+        }
+        let _ = append_gossip_event(mut ns.gossip, GossipEventKind.GrantRevoked, "global", resp.tombstone.cid.clone(), "{\"op\":\"tombstone_apply\"}", now_s) catch {
+            _ => empty_gossip_event(now_s)
+        }
+        let snap = std.json.encode(ns)
+        return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
+    }
+
+    // POST /api/content/purge — Hard-purge tombstone/history (STRICTLY requires passkey:PermanentDelete:* at ce://approve!)
+    if method == "POST" && path == "/api/content/purge" {
+        let req = std.json.decode<HardPurgeContentReq>(body) catch {
+            std.json.Bad { .. } => return ok_no_snap(json_err("400 Bad Request", "BadJson", "invalid content purge json"))
+        }
+        let gid = if !req.grant_id.is_empty() { req.grant_id.clone() } else { hdr_grant_id }
+        let g: Option<CapGrant> = if gid.is_empty() { .None } else { find_grant_by_id(ns.core, gid) }
+        let _ = authorize_any_right(ns.core, g, [Right.MediaPublish, Right.Admin], "global", ns.core.network_id, now_s) catch {
+            e => return ok_no_snap(json_err(auth_err_status(e), err_name(e), "content hard purge requires capability grant"))
+        }
+        let resp = hard_purge_hosted_content(mut ns.content_dist, req, now_s) catch {
+            e => return ok_no_snap(dist_json_err(e, "hard purge blocked: hardware passkey PermanentDelete required at ce://approve"))
         }
         let snap = std.json.encode(ns)
         return ok_with_snap(json_ok(std.json.encode(resp)), move snap)
@@ -3525,7 +3737,7 @@ pub fn serve_http(
             return 1
         }
     }
-    std.sys.Stdio.eprintln("trana-blood v2.6.0 federated capability shell (16 workers + TRANA-CAP-CONTENT-1.0 live ce:// capabilities + Qwen4-35B + AI-to-Team Bridge) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
+    std.sys.Stdio.eprintln("trana-blood v2.7.0 federated capability & distributed content redistribution/revocation engine (16 workers + TRANA-DIST-CONTENT-1.0 + TRANA-CAP-CONTENT-1.0 + Qwen4-35B) listening on http://127.0.0.1:$port (web=$web_dir data=$data_dir cinema=$resolved_cinema)")
 
     let conn_ch: std.sync.Channel<std.os.Fd> = std.sync.Channel.new(128)
     let repl_ch: std.sync.Channel<str> = std.sync.Channel.new(8)
